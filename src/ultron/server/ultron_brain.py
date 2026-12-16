@@ -29,12 +29,19 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
+from ultron.engine.openai_compat_engines import normalize_openai_base_url
 from ultron.server.ultron_safety import log_action, recent_actions, redact
 
 logger = logging.getLogger(__name__)
 
-OMNIROUTE = os.environ.get("OMNIROUTE_URL", "http://127.0.0.1:20128").rstrip("/")
-CLOUD_MODEL = "ultron-free"
+OMNIROUTE = normalize_openai_base_url(
+    os.environ.get("OMNIROUTE_URL", "http://127.0.0.1:20128")
+)
+CLOUD_MODEL = (
+    os.environ.get("ULTRON_CLOUD_MODEL")
+    or os.environ.get("OMNIROUTE_MODEL")
+    or "ultron-free"
+)
 # The brain that picks tools; another model here falls back to the combo when it fails.
 # ponytail: measured 2026-12-15 on replayed real requests: Nemotron Super only *said* it
 # was acting, MiniMax M3.1 acted right but took ~60 s a command. The combo stays.
@@ -71,7 +78,9 @@ def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
     """(chat URL, headers, model): OmniRoute, or the provider ULTRON_PROVIDER names."""
     name = os.environ.get("ULTRON_PROVIDER", "").strip().lower()
     if name not in PROVIDERS:
-        return f"{OMNIROUTE}/v1/chat/completions", {}, model
+        key = os.environ.get("OMNIROUTE_API_KEY", "").strip()
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        return f"{OMNIROUTE}/v1/chat/completions", headers, model
     from ultron.server.cloud_router import _load_keys
 
     base, key_name, default = PROVIDERS[name]
