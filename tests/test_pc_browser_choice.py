@@ -1,5 +1,9 @@
 """Ultron opens a site in the user's Edge once, not a new tab each time."""
 
+import sys
+
+import pytest
+
 from ultron.server import pc_control
 
 
@@ -18,6 +22,7 @@ def test_open_website_does_not_reopen_the_same_site(monkeypatch):
     assert opened == ["https://github.com"]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="desktop control is Windows-only")
 def test_click_prefers_the_link_over_the_list_holding_it(monkeypatch):
     from ultron.server import desktop_control as dc
 
@@ -38,6 +43,7 @@ def test_mentions_of_the_users_browser_read_their_page_first():
     assert not _OWN_PAGE.search("what's the weather in Pune")
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="desktop control is Windows-only")
 def test_follow_ups_stay_on_the_users_page_and_own_browser_needs_asking(monkeypatch):
     from ultron.server import ultron_brain as b
 
