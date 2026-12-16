@@ -21,7 +21,6 @@ import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, 
  */
 
 const REPO = 'github.com/codeWithNitish01/OpenUltron';
-const SUPPORT = `https://${REPO}#support-ultron`;
 // Tips: UPI in India, USDT (ERC-20) everywhere else. The UPI QR only, not its ID (a phone number).
 const USDT = '0x0FCC9898c5b9a3AC2961a05bAcd983405F3Bc584';
 const CUPS = ['coffee', 'chai', 'tea', 'café', 'Kaffee', 'té', 'चाय']; // one cup, every language
@@ -1964,9 +1963,9 @@ export function UltronPage() {
             <button className="jv-reset" onClick={() => update(DEFAULTS)}>
               Reset to defaults
             </button>
-            <a className="jv-reset" href={SUPPORT} target="_blank" rel="noopener noreferrer">
+            <button className="jv-reset" onClick={() => (setShowSettings(false), setSupport(true))}>
               Support Ultron ♥
-            </a>
+            </button>
           </aside>
         </div>
       )}
