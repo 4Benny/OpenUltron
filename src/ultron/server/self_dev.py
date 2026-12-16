@@ -164,8 +164,8 @@ def _claude(
     for k in [k for k in env if k.endswith(("_API_KEY", "_TOKEN", "_PASSWORD"))]:
         if k != "ANTHROPIC_AUTH_TOKEN":
             env.pop(k)  # the agent never sees the user's secrets
-    proc = subprocess.Popen(  # nosemgrep: fixed argv, no shell
-        [
+    proc = subprocess.Popen(
+        [  # nosemgrep: fixed argv, no shell
             CLAUDE,
             "-p",
             prompt,
