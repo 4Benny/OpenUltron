@@ -35,6 +35,12 @@ once.
 
 ### Fixed
 
+- On macOS, "open Chrome" (and any other app) failed with `module 'os' has no
+  attribute 'startfile'`. Installed apps are now opened with `open`, and any
+  installed app can be opened by name without a model call.
+- Opening a file on macOS or Linux also works. `.app`, `.command` and
+  `.terminal` files, and any file with the executable bit set, ask for a yes
+  first, like `.exe` does.
 - The HUD skipped speaking sentences written only in Hindi (Devanagari) script.
 
 ## [1.1.0] - 2026-12-14 · Neural orb

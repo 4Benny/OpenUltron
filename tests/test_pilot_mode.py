@@ -187,7 +187,8 @@ def test_open_app_understands_edge_browser(monkeypatch):
 
     asked = []
     monkeypatch.setattr(pc_control, "_running", lambda app: asked.append(app))
-    monkeypatch.setattr(pc_control.os, "startfile", lambda target: None, raising=False)
+    monkeypatch.setattr(pc_control, "_MAC", False)  # the Windows alias list
+    monkeypatch.setattr(pc_control, "open_path", lambda target: None)
     out = pc_control.run(
         "open_app", {"name": "the Edge browser"}, "open the edge browser"
     )
