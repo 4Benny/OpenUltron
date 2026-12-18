@@ -133,6 +133,25 @@ _RISKY_KEYS = {
     "win+l",
 }
 
+
+# Spellings press() treats as the same key, so the approval check sees them too.
+_KEY_ALIASES = {"control": "ctrl", "del": "delete"}
+_MODIFIERS = ("ctrl", "shift", "alt", "win")
+
+
+def _risky_combo(combo: str) -> bool:
+    """Is this a key combo that needs the user's yes? The combo is normalized
+    first (aliases like 'control'/'del', modifier order, empty parts), because
+    press() accepts 'f4+alt', 'control+w' or 'shift+del' just like the canonical
+    spelling, and an exact string match let those skip the confirmation."""
+    keys = [
+        _KEY_ALIASES.get(k.strip(), k.strip()) for k in combo.split("+") if k.strip()
+    ]
+    mods = sorted((k for k in keys if k in _MODIFIERS), key=_MODIFIERS.index)
+    rest = [k for k in keys if k not in _MODIFIERS]
+    return "+".join(mods + rest) in _RISKY_KEYS
+
+
 _VK = {
     "ctrl": 0x11,
     "control": 0x11,
@@ -819,7 +838,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         app = str(args.get("app", "") or "")
         if name == "desktop_keys":
             combo = str(args.get("keys", "")).strip().lower().replace(" ", "")
-            if combo in _RISKY_KEYS:
+            if _risky_combo(combo):
                 return {
                     "confirm": f"I'm about to press {combo} in {app or 'the active window'}. That can close or delete "
                     "things. Say yes to press it, or cancel.",
