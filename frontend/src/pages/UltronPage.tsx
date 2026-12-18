@@ -5,7 +5,8 @@ import { ChevronDown, Crosshair, Eye, History, Mic, MicOff, Send, Settings2, Squ
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
-import { isBargeIn, isPastEcho, tooShortToJudge } from '../lib/echo';
+import { isBargeIn, isPastEcho } from '../lib/echo';
+import { checkOwnerPcm, isOwnerBlob } from '../lib/voiceCheck';
 import { monthStats } from '../lib/supportStats';
 import { useSupporter } from '../lib/early';
 import { checkKey, saveKey } from '../lib/license';
@@ -116,18 +117,7 @@ async function isOwnerVoice(ring: Ring, from: number, to: number): Promise<boole
     const v = ring.buf[(Math.floor(from) + i) % ring.buf.length];
     pcm[i] = Math.max(-1, Math.min(1, v)) * 32767;
   }
-  try {
-    const r = await fetch(`${hub()}/v1/ultron/voice/check?rate=${ring.rate}`, {
-      method: 'POST',
-      headers: authHeaders({ 'Content-Type': 'application/octet-stream' }),
-      body: pcm,
-    });
-    const d = await r.json();
-    console.info('[ultron] voice check', d.score);
-    return d.owner !== false;
-  } catch {
-    return true;
-  }
+  return checkOwnerPcm(pcm, ring.rate);
 }
 
 function loadSettings(): Settings {
@@ -637,7 +627,10 @@ export function UltronPage() {
       const from = uttFrom;
       uttFrom = -1;
       if (!said || isEcho(said)) return;
-      if (!ring || from < 0 || tooShortToJudge(said)) return heardRef.current(said);
+      // Short phrases ("yes", "send", "Ultron") are checked too; only stop words
+      // skip the check (stopping is harmless). Clips the server can't judge
+      // (voice_id.MIN_SECONDS) still pass there.
+      if (!ring || from < 0 || STOP_WORDS.test(said)) return heardRef.current(said);
       // Only the owner's voice gets answered (a no-op until a voice is learned).
       const to = ring.pos - ring.rate * (settingsRef.current.pauseMs / 1000 - 0.3);
       void isOwnerVoice(ring, from, to).then((ok) =>
@@ -1096,7 +1089,13 @@ export function UltronPage() {
     console.info('[ultron] utterance recorded:', blob?.size ?? 0, 'bytes');
     if (!blob || blob.size < 2000) return resume();
     try {
-      const { text } = await transcribeAudio(blob, 'utterance.webm');
+      // Only the owner's voice gets answered here too (a no-op until a voice is learned).
+      const [{ text }, owner] = await Promise.all([transcribeAudio(blob, 'utterance.webm'), isOwnerBlob(blob)]);
+      const said = (text || '').trim();
+      if (said && !owner && !STOP_WORDS.test(said)) {
+        say({ role: 'system', text: `Ignored “${said}” (not your voice).` });
+        return resume();
+      }
       await handleHeard(text || '');
     } catch (e) {
       orbBeat('errorAt');
