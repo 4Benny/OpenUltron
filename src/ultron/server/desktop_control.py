@@ -132,6 +132,16 @@ _RISKY_KEYS = {
     "ctrl+alt+delete",
     "win+l",
 }
+# Enter in a message or post box sends it (Ctrl+Enter on X, Enter in chats and comment
+# boxes), so the "say yes before Send/Post" rule must cover the keys too, not only
+# clicks on a button named Send. Enter elsewhere (Calculator, a search box) stays free.
+_SUBMIT_KEYS = {"enter", "return", "ctrl+enter", "ctrl+return"}
+_OUTBOUND = re.compile(
+    r"\b(send|post|publish|submit|reply|tweet|comment|share|buy|pay|purchase|"
+    r"place order|checkout|check out|transfer)\b",
+    re.I,
+)
+_SEARCH_BOX = re.compile(r"search|address|find|filter|url|go to", re.I)
 
 _VK = {
     "ctrl": 0x11,
@@ -280,8 +290,9 @@ def click_at(x: int, y: int, *, double: bool = False, right: bool = False) -> No
         time.sleep(0.05)
 
 
-def type_text(text: str) -> None:
-    """Type any Unicode text with real key events (no clipboard involved)."""
+def type_text(text: str, newline: str = "enter") -> None:
+    """Type any Unicode text with real key events (no clipboard involved).
+    *newline* is the key a line break becomes: shift+enter where Enter would send."""
 
     class KEYBDINPUT(ctypes.Structure):
         _fields_ = [
@@ -302,7 +313,7 @@ def type_text(text: str) -> None:
         if GLIDE:  # Pilot's chip shows the text as it goes in
             CURSOR.update(state="typing", typed=CURSOR["typed"] + ch)
         if ch == "\n":
-            press("enter")
+            press(newline)
             continue
         for flags in (0x0004, 0x0004 | 0x0002):  # KEYEVENTF_UNICODE (+ KEYUP)
             inp = INPUT(type=1, u=_U(ki=KEYBDINPUT(0, ord(ch), flags, 0, None)))
@@ -812,6 +823,39 @@ def _find(win: Any, name: str) -> _El | None:
 # -- tools -------------------------------------------------------------------------
 
 
+def _enter_sends(win: Any) -> str:
+    """What pressing Enter here could send or submit: the reason, else "".
+
+    Enter in a text box (not a search or address box) sends, posts or submits on a
+    web page, and in an app that shows a Send/Post-style button (chat apps, mail).
+    It doesn't in Calculator, a list, a search box or Notepad.
+    ponytail: name-based, so a send box named "Search…" or an app with no visible
+    Send button slips through; a page's focused body can ask once needlessly."""
+    import uiautomation as auto
+
+    f = auto.GetFocusedControl()
+    if f is None or f.ControlTypeName not in ("EditControl", "DocumentControl"):
+        return ""
+    name = (f.Name or "").strip()
+    if _SEARCH_BOX.search(name):
+        return ""
+    if win.ClassName == "Chrome_WidgetWin_1":  # a browser
+        # The page itself has focus (its document is named after the page title):
+        # Enter there does nothing to send.
+        if f.ControlTypeName == "DocumentControl" and name and name in (win.Name or ""):
+            return ""
+        return f"the text box “{name[:40]}”" if name else "this text box"
+    send = next(
+        (
+            e.name
+            for e in _snapshot(win)
+            if e.type not in _TEXT_BOXES and _OUTBOUND.search(e.name)
+        ),
+        "",
+    )
+    return f"the “{send[:40]}” button" if send else ""
+
+
 def run(name: str, args: dict[str, Any], said: str) -> Any:
     import uiautomation as auto
 
@@ -826,6 +870,17 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                     "action": "keys",
                     "args": {"keys": combo, "app": app},
                 }
+            if combo in _SUBMIT_KEYS:
+                win = _window(app)
+                why = _enter_sends(win) if win is not None else ""
+                if why:
+                    return {
+                        "confirm": f"I'm about to press {combo} in {win.Name}. With {why} "
+                        "there, that may send, post or submit what's typed. Say yes to "
+                        "press it, or cancel.",
+                        "action": "keys",
+                        "args": {"keys": combo, "app": app},
+                    }
             return execute("keys", {"keys": combo, "app": app})
 
         win = _window(app)
@@ -915,7 +970,10 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                     )
                     aim(el)
                     _glide(el.x, el.y)
-            type_text(text)
+            # A line break must not send a half-typed message: where Enter sends,
+            # break lines with Shift+Enter (a new line in chats, X and comment boxes).
+            newline = "shift+enter" if "\n" in text and _enter_sends(win) else "enter"
+            type_text(text, newline=newline)
             return f"Typed into {field or win.Name}."
 
     return f"Unknown desktop tool {name}"
