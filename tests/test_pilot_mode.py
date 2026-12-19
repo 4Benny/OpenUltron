@@ -3,6 +3,7 @@
 import sys
 import types
 
+from tests.desktop_fakes import fake_desktop_control
 from ultron.server import pilot_mode as p
 
 
@@ -33,7 +34,7 @@ def _setup(monkeypatch, rounds, results=None):
     calls = []
     replies = iter(rounds)
     fake_dc = types.SimpleNamespace(GLIDE=False)
-    monkeypatch.setitem(sys.modules, "ultron.server.desktop_control", fake_dc)
+    fake_desktop_control(monkeypatch, fake_dc)
     monkeypatch.setattr(p, "_Stop", _NoStop)
     monkeypatch.setattr(p, "_stream", lambda msgs: iter([next(replies)]))
 
