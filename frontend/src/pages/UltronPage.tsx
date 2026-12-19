@@ -730,7 +730,7 @@ export function UltronPage() {
         rapidEndRef.current = empty.nextRapidEnds;
         if (empty.fallbackToWhisper) {
           failed = true;
-          setLog((l) => [...l, { role: 'system', text: 'Browser speech recognition closed immediately; using local Whisper.' }]);
+          setLog((l) => [...l, { role: 'system', text: 'Browser speech recognition keeps stopping without hearing anything; using local Whisper.' }]);
           setSettings((s) => ({ ...s, ears: 'whisper' }));
           settingsRef.current = { ...settingsRef.current, ears: 'whisper' };
         }

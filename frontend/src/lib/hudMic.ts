@@ -70,7 +70,7 @@ export function classifyRecognitionError(
 }
 
 /**
- * Detect when browser speech recognition opens and immediately closes with no
+ * Detect when browser speech recognition keeps closing within a few seconds with no
  * speech results (e.g. Edge online speech disabled), so Ultron falls back to
  * local Whisper instead of restarting in an endless loop.
  */
@@ -79,7 +79,9 @@ export function shouldFallbackOnEmptyEnd(
   hadExpectedNoSpeech: boolean,
   durationMs: number,
   consecutiveRapidEnds: number,
-  thresholdMs = 500,
+  // Chrome reports no-speech before an idle session ends; Edge with online speech
+  // off can stay open a second or more and end with nothing (#77).
+  thresholdMs = 4000,
   limit = 3,
 ): { fallbackToWhisper: boolean; nextRapidEnds: number } {
   if (hadResult || hadExpectedNoSpeech || durationMs >= thresholdMs) {
