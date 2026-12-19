@@ -65,7 +65,7 @@ If you want AI that works for you and not for a subscription, **a ⭐ is how mor
 | | OpenAI Skydive | **Open Ultron** |
 |---|---|---|
 | Price | Paid ChatGPT Pro or Business Premium plan | **Free** |
-| Runs on | macOS (Windows "soon") | **Windows 10/11** |
+| Runs on | macOS and Windows | **Windows 10/11** |
 | Region limits | Pro: not yet in the EEA, UK or Switzerland | **None from us** |
 | Open source | No | **Yes, Apache 2.0** |
 | Works without internet | Not stated | **The voice assistant does** (local model). Pilot needs a model to plan clicks. |
