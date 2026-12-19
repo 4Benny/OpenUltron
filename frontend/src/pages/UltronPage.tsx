@@ -6,7 +6,7 @@ import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
-import { checkOwnerPcm, ignoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
+import { checkNoAudio, checkOwnerPcm, ignoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
 import { monthStats } from '../lib/supportStats';
 import { useSupporter } from '../lib/early';
 import { checkKey, saveKey } from '../lib/license';
@@ -630,10 +630,14 @@ export function UltronPage() {
       // Short phrases ("yes", "send", "Ultron") are checked too; only stop words
       // skip the check (stopping is harmless). Clips the server can't judge
       // (voice_id.MIN_SECONDS) pass there, except while a yes is pending.
-      if (!ring || from < 0 || STOP_WORDS.test(said)) return heardRef.current(said);
+      if (STOP_WORDS.test(said)) return heardRef.current(said);
       // Only the owner's voice gets answered (a no-op until a voice is learned).
-      const to = ring.pos - ring.rate * (settingsRef.current.pauseMs / 1000 - 0.3);
-      void isOwnerVoice(ring, from, to).then((v) =>
+      // No mic audio for this sentence still asks the server (#81).
+      const check =
+        ring && from >= 0
+          ? isOwnerVoice(ring, from, ring.pos - ring.rate * (settingsRef.current.pauseMs / 1000 - 0.3))
+          : checkNoAudio();
+      void check.then((v) =>
         v.owner ? heardRef.current(said) : setLog((l) => [...l, { role: 'system', text: ignoredNote(said, v) }]),
       );
     };

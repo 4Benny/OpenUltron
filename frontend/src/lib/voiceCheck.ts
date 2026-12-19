@@ -34,6 +34,10 @@ export async function checkOwnerPcm(pcm: Int16Array<ArrayBuffer>, rate: number):
   }
 }
 
+/** No audio for an utterance (no mic buffer, or it couldn't be decoded): an empty
+ * clip, which the server lets through unless a yes is pending. */
+export const checkNoAudio = (): Promise<Verdict> => checkOwnerPcm(new Int16Array(0), 16000);
+
 /** The same check for a recorded utterance (the local Whisper ears): decode the
  * clip to 16 kHz mono PCM first, since the browser recorded webm/opus. */
 export async function isOwnerBlob(blob: Blob): Promise<Verdict> {
@@ -44,15 +48,14 @@ export async function isOwnerBlob(blob: Blob): Promise<Verdict> {
     for (let i = 0; i < data.length; i++) pcm[i] = Math.max(-1, Math.min(1, data[i])) * 32767;
     return await checkOwnerPcm(pcm, 16000);
   } catch (e) {
-    // An empty clip: the server lets it through unless a yes is pending.
     console.warn('[ultron] voice check: could not decode the recording:', e);
-    return checkOwnerPcm(new Int16Array(0), 16000);
+    return checkNoAudio();
   }
 }
 
 /** What the window shows for an utterance it didn't act on. */
 export function ignoredNote(said: string, v: Verdict): string {
   return v.short
-    ? `Didn't act on “${said}”: too short to tell it's you. Say a bit more, like “yes, please, Ultron” or “no, cancel that”.`
+    ? `Didn't act on “${said}”: too short to tell it's you. Say a bit more, like “yes, please, Ultron” or “no, cancel that”, or type it.`
     : `Ignored “${said}” (not your voice).`;
 }

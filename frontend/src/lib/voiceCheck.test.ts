@@ -6,7 +6,7 @@
  * by tests/test_voice_id.py; here we cover what the window does with the answer.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkOwnerPcm, ignoredNote, isOwnerBlob } from './voiceCheck';
+import { checkNoAudio, checkOwnerPcm, ignoredNote, isOwnerBlob } from './voiceCheck';
 
 const OWNER = { owner: true, short: false };
 
@@ -118,9 +118,22 @@ describe('isOwnerBlob', () => {
   });
 });
 
+describe('checkNoAudio', () => {
+  it('asks the server with an empty clip instead of answering anyone (#81)', async () => {
+    // The browser ears heard a sentence but there is no mic audio for it.
+    const fetchMock = stubFetch({ owner: false, score: null, too_short: true });
+    expect(await checkNoAudio()).toEqual({ owner: false, short: true });
+    expect((fetchMock.mock.calls[0][1].body as Int16Array).length).toBe(0);
+
+    stubFetch({ owner: true, score: null }); // nothing pending: it passes
+    expect(await checkNoAudio()).toEqual(OWNER);
+  });
+});
+
 describe('ignoredNote', () => {
   it('asks the owner for a longer answer only when the clip was too short', () => {
     expect(ignoredNote('yes', { owner: false, short: false })).toBe('Ignored “yes” (not your voice).');
     expect(ignoredNote('yes', { owner: false, short: true })).toContain('yes, please, Ultron');
+    expect(ignoredNote('yes', { owner: false, short: true })).toContain('type it');
   });
 });
