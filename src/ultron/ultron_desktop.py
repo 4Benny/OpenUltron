@@ -877,6 +877,17 @@ def orb_frames(state: str, size: int):
     return frames
 
 
+def widget_label_font(size: int) -> tuple[str, int, str]:
+    """Font for the "ULTRON" label under the orb, which is ``size`` pixels wide.
+
+    ``size`` is already scaled to real pixels for the display DPI. Tk reads a
+    positive font size as points and scales points by the DPI again, so the
+    size is given in pixels instead (a negative size). At 96 DPI the 15 pt
+    label is 20 px tall, and it keeps that share of the orb at any scale.
+    """
+    return ("Segoe UI", -max(13, round(size * 0.16 * 96 / 72)), "bold")
+
+
 class Widget:
     """Small always-on-top orb: dim when idle, bright while you talk to Ultron. Click = open Ultron, drag = move."""
 
@@ -921,7 +932,7 @@ class Widget:
         self.canvas.pack()
         self.img = self.canvas.create_image(0, 0, anchor="nw")
         # "ULTRON" under the orb — shadow first for legibility on any wallpaper.
-        font = ("Segoe UI", max(10, round(self.SIZE * 0.16)), "bold")
+        font = widget_label_font(self.SIZE)
         ty = self.SIZE + self.LABEL_H // 2
         self.canvas.create_text(
             self.SIZE // 2 + 1, ty + 1, text="ULTRON", fill="#1a0202", font=font
