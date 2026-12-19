@@ -16,6 +16,8 @@ import { hub } from './phone';
 export type Verdict = { owner: boolean; short: boolean };
 
 const OWNER: Verdict = { owner: true, short: false };
+// A hung server must not hang the reply: give up and fail open (the check takes ~0.3 s).
+const CHECK_TIMEOUT_MS = 2000;
 
 /** Server voice check of raw 16-bit mono PCM at `rate` Hz. */
 export async function checkOwnerPcm(pcm: Int16Array<ArrayBuffer>, rate: number): Promise<Verdict> {
@@ -24,6 +26,7 @@ export async function checkOwnerPcm(pcm: Int16Array<ArrayBuffer>, rate: number):
       method: 'POST',
       headers: authHeaders({ 'Content-Type': 'application/octet-stream' }),
       body: pcm,
+      signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
     });
     const d = await r.json();
     console.info('[ultron] voice check', d.score);

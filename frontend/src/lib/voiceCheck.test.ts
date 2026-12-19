@@ -69,6 +69,23 @@ describe('checkOwnerPcm', () => {
     expect(await checkOwnerPcm(new Int16Array(3200), 16000)).toEqual({ owner: false, short: true });
   });
 
+  it('gives up on a hung server and fails open', async () => {
+    // fetch only settles when the timeout aborts it.
+    const fetchMock = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          const s = init.signal!;
+          if (s.aborted) reject(s.reason);
+          else s.addEventListener('abort', () => reject(s.reason));
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort(new DOMException('timed out', 'TimeoutError')));
+
+    expect(await checkNoAudio()).toEqual(OWNER);
+    expect(AbortSignal.timeout).toHaveBeenCalledWith(2000);
+  });
+
   it('fails open when the check itself breaks', async () => {
     vi.stubGlobal(
       'fetch',
