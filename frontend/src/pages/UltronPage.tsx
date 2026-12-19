@@ -6,7 +6,7 @@ import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
-import { checkOwnerPcm, isOwnerBlob } from '../lib/voiceCheck';
+import { checkOwnerPcm, ignoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
 import { monthStats } from '../lib/supportStats';
 import { useSupporter } from '../lib/early';
 import { checkKey, saveKey } from '../lib/license';
@@ -108,10 +108,10 @@ const THRESHOLDS = [0.035, 0.026, 0.018, 0.012, 0.008];
 type Ring = { buf: Float32Array; pos: number; rate: number; stop: () => void };
 
 /** Ask the server whether samples [from, to) of the ring are the owner talking.
- * Raw 16-bit PCM, no encoding: the check takes ~0.3 s. Fails open. */
-async function isOwnerVoice(ring: Ring, from: number, to: number): Promise<boolean> {
+ * Raw 16-bit PCM, no encoding: the check takes ~0.3 s. Fails open. Short clips go
+ * to the server too: it refuses them while a yes is pending. */
+async function isOwnerVoice(ring: Ring, from: number, to: number): Promise<Verdict> {
   const n = Math.min(Math.max(0, Math.floor(to - from)), ring.buf.length);
-  if (n < ring.rate * 0.8) return true; // too short to judge
   const pcm = new Int16Array(n);
   for (let i = 0; i < n; i++) {
     const v = ring.buf[(Math.floor(from) + i) % ring.buf.length];
@@ -629,12 +629,12 @@ export function UltronPage() {
       if (!said || isEcho(said)) return;
       // Short phrases ("yes", "send", "Ultron") are checked too; only stop words
       // skip the check (stopping is harmless). Clips the server can't judge
-      // (voice_id.MIN_SECONDS) still pass there.
+      // (voice_id.MIN_SECONDS) pass there, except while a yes is pending.
       if (!ring || from < 0 || STOP_WORDS.test(said)) return heardRef.current(said);
       // Only the owner's voice gets answered (a no-op until a voice is learned).
       const to = ring.pos - ring.rate * (settingsRef.current.pauseMs / 1000 - 0.3);
-      void isOwnerVoice(ring, from, to).then((ok) =>
-        ok ? heardRef.current(said) : setLog((l) => [...l, { role: 'system', text: `Ignored “${said}” (not your voice).` }]),
+      void isOwnerVoice(ring, from, to).then((v) =>
+        v.owner ? heardRef.current(said) : setLog((l) => [...l, { role: 'system', text: ignoredNote(said, v) }]),
       );
     };
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1092,8 +1092,8 @@ export function UltronPage() {
       // Only the owner's voice gets answered here too (a no-op until a voice is learned).
       const [{ text }, owner] = await Promise.all([transcribeAudio(blob, 'utterance.webm'), isOwnerBlob(blob)]);
       const said = (text || '').trim();
-      if (said && !owner && !STOP_WORDS.test(said)) {
-        say({ role: 'system', text: `Ignored “${said}” (not your voice).` });
+      if (said && !owner.owner && !STOP_WORDS.test(said)) {
+        say({ role: 'system', text: ignoredNote(said, owner) });
         return resume();
       }
       await handleHeard(text || '');

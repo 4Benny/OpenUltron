@@ -6,7 +6,9 @@
  * by tests/test_voice_id.py; here we cover what the window does with the answer.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkOwnerPcm, isOwnerBlob } from './voiceCheck';
+import { checkOwnerPcm, ignoredNote, isOwnerBlob } from './voiceCheck';
+
+const OWNER = { owner: true, short: false };
 
 type FetchArgs = [string, RequestInit];
 
@@ -44,7 +46,7 @@ describe('checkOwnerPcm', () => {
     const fetchMock = stubFetch({ owner: false, score: 0.1 });
     const pcm = new Int16Array(16000);
 
-    expect(await checkOwnerPcm(pcm, 16000)).toBe(false);
+    expect(await checkOwnerPcm(pcm, 16000)).toEqual({ owner: false, short: false });
 
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('/v1/ultron/voice/check?rate=16000');
@@ -55,11 +57,16 @@ describe('checkOwnerPcm', () => {
 
   it('accepts the owner, and a clip the server was too short to judge', async () => {
     stubFetch({ owner: true, score: 0.42 });
-    expect(await checkOwnerPcm(new Int16Array(16000), 16000)).toBe(true);
+    expect(await checkOwnerPcm(new Int16Array(16000), 16000)).toEqual(OWNER);
 
     // voice_id.MIN_SECONDS: score is null and the server says owner.
     stubFetch({ owner: true, score: null });
-    expect(await checkOwnerPcm(new Int16Array(3200), 16000)).toBe(true);
+    expect(await checkOwnerPcm(new Int16Array(3200), 16000)).toEqual(OWNER);
+  });
+
+  it('rejects a short clip the server refuses while a yes is pending', async () => {
+    stubFetch({ owner: false, score: null, too_short: true });
+    expect(await checkOwnerPcm(new Int16Array(3200), 16000)).toEqual({ owner: false, short: true });
   });
 
   it('fails open when the check itself breaks', async () => {
@@ -69,7 +76,7 @@ describe('checkOwnerPcm', () => {
         throw new Error('server unreachable');
       }),
     );
-    expect(await checkOwnerPcm(new Int16Array(16000), 16000)).toBe(true);
+    expect(await checkOwnerPcm(new Int16Array(16000), 16000)).toEqual(OWNER);
   });
 });
 
@@ -78,23 +85,25 @@ describe('isOwnerBlob', () => {
     const fetchMock = stubFetch({ owner: false, score: 0.05 });
     stubDecode(16000 * 2); // the recorder's clip, as the decoder sees it
 
-    expect(await isOwnerBlob(new Blob([new Uint8Array(4000)]))).toBe(false);
+    expect(await isOwnerBlob(new Blob([new Uint8Array(4000)]))).toEqual({ owner: false, short: false });
 
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('/v1/ultron/voice/check?rate=16000');
     expect((init.body as Int16Array).length).toBe(16000 * 2); // samples, not seconds
   });
 
-  it('lets a clip too short to judge through without asking the server', async () => {
-    const fetchMock = stubFetch({ owner: true, score: null });
-    stubDecode(16000 * 0.5); // half a second: voice_id.MIN_SECONDS would say the same
+  it('sends a short clip to the server, which decides (#81)', async () => {
+    // A short "yes" must reach the server: while a yes is pending it refuses it.
+    const fetchMock = stubFetch({ owner: false, score: null, too_short: true });
+    stubDecode(16000 * 0.5);
 
-    expect(await isOwnerBlob(new Blob([new Uint8Array(4000)]))).toBe(true);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await isOwnerBlob(new Blob([new Uint8Array(4000)]))).toEqual({ owner: false, short: true });
+    expect((fetchMock.mock.calls[0][1].body as Int16Array).length).toBe(8000);
   });
 
-  it('fails open when the clip cannot be decoded', async () => {
-    const fetchMock = stubFetch({ owner: false, score: 0.05 });
+  it('lets the server decide when the clip cannot be decoded', async () => {
+    // Normally that passes; while a yes is pending the server refuses an empty clip.
+    const fetchMock = stubFetch({ owner: false, score: null, too_short: true });
     vi.stubGlobal(
       'OfflineAudioContext',
       class {
@@ -104,7 +113,14 @@ describe('isOwnerBlob', () => {
       },
     );
 
-    expect(await isOwnerBlob(new Blob([new Uint8Array(4000)]))).toBe(true);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await isOwnerBlob(new Blob([new Uint8Array(4000)]))).toEqual({ owner: false, short: true });
+    expect((fetchMock.mock.calls[0][1].body as Int16Array).length).toBe(0);
+  });
+});
+
+describe('ignoredNote', () => {
+  it('asks the owner for a longer answer only when the clip was too short', () => {
+    expect(ignoredNote('yes', { owner: false, short: false })).toBe('Ignored “yes” (not your voice).');
+    expect(ignoredNote('yes', { owner: false, short: true })).toContain('yes, please, Ultron');
   });
 });
