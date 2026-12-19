@@ -96,7 +96,8 @@ LOCAL_MODEL = os.environ.get("OMNIROUTE_LOCAL_FALLBACK", "qwen3.5:2b")
 
 _YES = re.compile(
     r"^\s*(yes|yeah|yep|yup|ok(ay)?|sure|send( it| now)?|go ahead|confirm(ed)?|do it|"
-    r"haan?|ha|ji|bhej( do|o)?|haan bhej( do)?)\b[\s.!,]*(please|sir|ultron)?[\s.!]*$",
+    # Up to two polite words, so "yes, please, Ultron" is long enough for Voice ID.
+    r"haan?|ha|ji|bhej( do|o)?|haan bhej( do)?)\b[\s.!,]*((please|sir|ultron)[\s.!,]*){0,2}$",
     re.I,
 )
 _NO = re.compile(r"^\s*(no|nope|nah|cancel|stop|don'?t|mat|nahi|rehne do)\b", re.I)
@@ -132,6 +133,14 @@ PENDING_SECONDS = 120  # a question left unanswered this long is dropped
 # conversation id -> pending draft. ponytail: in-memory, lost on restart
 # (a lost draft is just never sent, which is the safe failure).
 _DRAFTS: dict[str, dict[str, Any]] = {}
+
+
+def _confirm_pending() -> bool:
+    """Is some send/post/PC action waiting for a yes right now?"""
+    now = time.time()
+    return any(now - d.get("ts", now) <= PENDING_SECONDS for d in _DRAFTS.values())
+
+
 _FINAL: dict[str, str] = {}  # conversation id -> private local answer to show as-is
 
 TOOLS = [
@@ -2132,14 +2141,26 @@ async def ultron_voice_check(request: Request, rate: int = 16000) -> dict[str, A
         body.extend(chunk)
 
     pcm = np.frombuffer(bytes(body[: len(body) // 2 * 2]), np.int16).astype(np.float32)
-    clip = np.interp(  # resample to 16 kHz
-        np.arange(0, len(pcm), rate / voice_id.SR), np.arange(len(pcm)), pcm / 32768
-    ).astype(np.float32)
+    clip = (
+        np.interp(  # resample to 16 kHz
+            np.arange(0, len(pcm), rate / voice_id.SR), np.arange(len(pcm)), pcm / 32768
+        ).astype(np.float32)
+        if len(pcm)
+        else np.zeros(0, np.float32)
+    )
     try:
         score = await asyncio.to_thread(voice_id.score, clip)
     except Exception:  # a broken model must never make Ultron deaf
         logger.warning("Voice check failed", exc_info=True)
         score = None
+    if score is None and _confirm_pending():
+        # A short "yes" can't be told apart from someone else's, and right now a yes
+        # sends, posts or runs something: only a voice we could judge may answer (#81).
+        logger.info(
+            "Voice check %.1f s: too short while a yes is pending",
+            len(clip) / voice_id.SR,
+        )
+        return {"owner": False, "score": None, "too_short": True}
     owner = score is None or score >= voice_id.THRESHOLD
     logger.info(
         "Voice check %.1f s: score %s, owner %s", len(clip) / voice_id.SR, score, owner
@@ -2369,7 +2390,15 @@ if __name__ == "__main__":  # quick self-check of the confirmation rules
     ):
         assert _prefetch("t", q) == want, (q, _prefetch("t", q))
     _run_tool = _real_run_tool
-    for yes in ("send", "Send it", "yes please", "haan bhej do", "go ahead", "ok"):
+    for yes in (
+        "send",
+        "Send it",
+        "yes please",
+        "haan bhej do",
+        "go ahead",
+        "ok",
+        "Yes, please, Ultron.",
+    ):
         assert _YES.match(yes), yes
     for not_yes in (
         "send it to Ravi instead",
