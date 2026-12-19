@@ -810,7 +810,7 @@ export function UltronPage() {
 
   // ------------------------------------------------------------- conversation
   const respond = useCallback(
-    async (text: string) => {
+    async (text: string, spoken = false) => {
       const runId = ++runIdRef.current;
       const abort = new AbortController();
       abortRef.current = abort;
@@ -920,6 +920,7 @@ export function UltronPage() {
             // events: status frames (effort, tool use) for the orb, mixed into the text
             body: JSON.stringify({
               conversation_id: 'voice',
+              spoken, // heard, not typed: answering a pending action needs a voice match
               messages,
               events: true,
               image: (visionRef.current && visionFrame.grab()) || undefined,
@@ -1082,7 +1083,7 @@ export function UltronPage() {
         if (!awake) orbBeat('wakeAt');
         said = said.replace(new RegExp(`^.*?${WAKE.source}[,.!?]?\\s*`, 'i'), '') || 'Yes?';
       }
-      await respond(said);
+      await respond(said, true);
     },
     [interrupt, orbBeat, respond, resume],
   );

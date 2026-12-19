@@ -225,3 +225,53 @@ def test_desktop_asks_the_server_so_a_short_yes_cant_answer_a_pending_action(
 
     monkeypatch.setattr(ultron_desktop.httpx, "post", down)
     assert ultron_desktop.owner_voice(yes)
+
+
+def test_server_wont_run_a_spoken_yes_without_a_recent_owner_match(monkeypatch):
+    # #81: the window's voice check only advises. A spoken yes whose check was
+    # skipped, timed out or failed open must not run the pending action.
+    import time
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from ultron.server import ultron_brain
+
+    monkeypatch.setattr(voice_id, "active", lambda: True)
+    monkeypatch.setattr(ultron_brain, "_DRAFTS", {})
+    monkeypatch.setattr(ultron_brain, "_OWNER_HEARD_AT", 0.0)
+    app = FastAPI()
+    app.include_router(ultron_brain.ultron_router)
+    c = TestClient(app, base_url="http://127.0.0.1")
+
+    def draft():  # an unknown module, so an accepted yes runs nothing
+        ultron_brain._DRAFTS["voice"] = {
+            "ts": time.time(),
+            "kind": "pc",
+            "mod": "nope",
+            "say": "?",
+            "action": "x",
+            "args": {},
+        }
+
+    def yes(**extra):
+        body = {"messages": [{"role": "user", "content": "yes"}], **extra}
+        return c.post("/v1/ultron/reply/stream", json=body).text
+
+    draft()
+    assert "couldn't confirm that was your voice" in yes(spoken=True)
+    assert "voice" in ultron_brain._DRAFTS  # still waiting for the owner
+    assert yes() == "That action is disabled."  # typed: no voice to check
+
+    # A clip judged to be the owner vouches for the spoken reply right after it.
+    draft()
+    monkeypatch.setattr(voice_id, "score", lambda clip: 0.5)
+    pcm = np.zeros(16000, np.int16).tobytes()
+    assert c.post("/v1/ultron/voice/check?rate=16000", content=pcm).json()["owner"]
+    assert yes(spoken=True) == "That action is disabled."
+
+    # Voice ID off: nothing to check.
+    draft()
+    monkeypatch.setattr(ultron_brain, "_OWNER_HEARD_AT", 0.0)
+    monkeypatch.setattr(voice_id, "active", lambda: False)
+    assert yes(spoken=True) == "That action is disabled."
