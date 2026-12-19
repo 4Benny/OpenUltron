@@ -726,8 +726,13 @@ export function UltronPage() {
       void listenOnce(settingsRef.current.lang).then(
         (said) => {
           if (!phoneEarsRef.current || phaseRef.current !== 'listening') return;
-          if (said) heardRef.current(said);
-          else resumeRef.current();
+          if (!said) return resumeRef.current();
+          // The phone's recognizer gives no audio to check: refused while a yes is pending (#81).
+          void checkNoAudio().then((v) => {
+            if (v.owner) return heardRef.current(said);
+            setLog((l) => [...l, { role: 'system', text: ignoredNote(said, v) }]);
+            resumeRef.current();
+          });
         },
         (e) => {
           phoneEarsRef.current = false;

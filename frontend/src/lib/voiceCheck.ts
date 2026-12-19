@@ -28,6 +28,9 @@ export async function checkOwnerPcm(pcm: Int16Array<ArrayBuffer>, rate: number):
       body: pcm,
       signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
     });
+    // A refused clip (e.g. a 192 kHz mic is over the rate cap) isn't a pass: judge it
+    // like no audio, so it still can't answer a pending yes (#81).
+    if (!r.ok && pcm.length) return checkNoAudio();
     const d = await r.json();
     console.info('[ultron] voice check', d.score);
     return { owner: d.owner !== false, short: d.too_short === true };

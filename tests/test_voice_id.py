@@ -187,3 +187,41 @@ def test_cached_model_with_valid_checksum_is_reused(tmp_path, monkeypatch):
 
     assert voice_id.ensure_model()
     assert voice_id.MODEL.read_bytes() == payload
+
+
+def test_desktop_asks_the_server_so_a_short_yes_cant_answer_a_pending_action(
+    monkeypatch,
+):
+    # #81: the desktop's local is_owner passes every short clip; the server knows
+    # when a send/post/PC action waits for a yes and refuses it then.
+    import time
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from ultron import ultron_desktop
+    from ultron.server import ultron_brain
+
+    monkeypatch.setattr(voice_id, "active", lambda: True)
+    monkeypatch.setattr(voice_id, "score", lambda clip: None)  # too short to judge
+    monkeypatch.setattr(ultron_brain, "_DRAFTS", {})
+    app = FastAPI()
+    app.include_router(ultron_brain.ultron_router)
+    c = TestClient(app, base_url="http://127.0.0.1")
+    monkeypatch.setattr(
+        ultron_desktop.httpx,
+        "post",
+        lambda url, **k: c.post(url[len(ultron_desktop.API) :], **k),
+    )
+    yes = np.full(8000, 0.2, np.float32)  # half a second
+
+    assert ultron_desktop.owner_voice(yes)
+    ultron_brain._DRAFTS["desktop"] = {"ts": time.time(), "kind": "email", "say": "?"}
+    assert not ultron_desktop.owner_voice(yes)
+
+    # Server down: fall back to the local check rather than going deaf.
+    def down(*_a, **_k):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(ultron_desktop.httpx, "post", down)
+    assert ultron_desktop.owner_voice(yes)

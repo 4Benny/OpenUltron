@@ -317,6 +317,25 @@ def report_state(state: str) -> None:
     threading.Thread(target=post, daemon=True).start()
 
 
+def owner_voice(audio: np.ndarray) -> bool:
+    """Ask the server whether the owner said this. Unlike the local voice_id check,
+    it refuses a clip too short to judge while a send or PC action waits for a yes (#81)."""
+    pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
+    try:
+        r = httpx.post(
+            f"{API}/v1/ultron/voice/check",
+            params={"rate": SR},
+            content=pcm,
+            headers={"Content-Type": "application/octet-stream"},
+            timeout=5,
+        )
+        r.raise_for_status()
+        return r.json().get("owner") is not False
+    except Exception as exc:
+        log.warning("Voice check failed, checking locally: %s", exc)
+        return voice_id.is_owner(audio)
+
+
 # -- voice out ------------------------------------------------------------------------
 
 # PortAudio is reset after a mic error; playback must not run while that happens.
@@ -730,7 +749,7 @@ class Ears:
                 self.app.mouth.say("Yes, sir?")
                 self.app.conversing = True
             return
-        if not voice_id.is_owner(audio):
+        if not owner_voice(audio):
             log.info("Ignored: not the owner's voice")
             return
         if _LEARN.search(text):
