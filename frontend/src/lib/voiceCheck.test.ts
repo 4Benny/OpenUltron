@@ -6,7 +6,7 @@
  * by tests/test_voice_id.py; here we cover what the window does with the answer.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkOwnerPcm, ignoredNote, isOwnerBlob } from './voiceCheck';
+import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob } from './voiceCheck';
 
 const OWNER = { owner: true, short: false };
 
@@ -69,6 +69,23 @@ describe('checkOwnerPcm', () => {
     expect(await checkOwnerPcm(new Int16Array(3200), 16000)).toEqual({ owner: false, short: true });
   });
 
+  it('gives up on a hung server and fails open', async () => {
+    // fetch only settles when the timeout aborts it.
+    const fetchMock = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          const s = init.signal!;
+          if (s.aborted) reject(s.reason);
+          else s.addEventListener('abort', () => reject(s.reason));
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort(new DOMException('timed out', 'TimeoutError')));
+
+    expect(await checkNoAudio()).toEqual(OWNER);
+    expect(AbortSignal.timeout).toHaveBeenCalledWith(2000);
+  });
+
   it('fails open when the check itself breaks', async () => {
     vi.stubGlobal(
       'fetch',
@@ -118,9 +135,29 @@ describe('isOwnerBlob', () => {
   });
 });
 
+describe('checkNoAudio', () => {
+  it('asks the server with an empty clip instead of answering anyone (#81)', async () => {
+    // The browser ears heard a sentence but there is no mic audio for it.
+    const fetchMock = stubFetch({ owner: false, score: null, too_short: true });
+    expect(await checkNoAudio()).toEqual({ owner: false, short: true });
+    expect((fetchMock.mock.calls[0][1].body as Int16Array).length).toBe(0);
+
+    stubFetch({ owner: true, score: null }); // nothing pending: it passes
+    expect(await checkNoAudio()).toEqual(OWNER);
+  });
+});
+
 describe('ignoredNote', () => {
   it('asks the owner for a longer answer only when the clip was too short', () => {
     expect(ignoredNote('yes', { owner: false, short: false })).toBe('Ignored “yes” (not your voice).');
     expect(ignoredNote('yes', { owner: false, short: true })).toContain('yes, please, Ultron');
+    expect(ignoredNote('yes', { owner: false, short: true })).toContain('type it');
+  });
+
+  it('both notes are shown in the transcript, other system lines are not', () => {
+    // The transcript hid the "too short" note, so a refused yes gave no feedback.
+    expect(isIgnoredNote(ignoredNote('yes', { owner: false, short: true }))).toBe(true);
+    expect(isIgnoredNote(ignoredNote('send it', { owner: false, short: false }))).toBe(true);
+    expect(isIgnoredNote('Press Space or tap the core to talk.')).toBe(false);
   });
 });
