@@ -135,10 +135,13 @@ PENDING_SECONDS = 120  # a question left unanswered this long is dropped
 _DRAFTS: dict[str, dict[str, Any]] = {}
 
 
-def _confirm_pending() -> bool:
-    """Is some send/post/PC action waiting for a yes right now?"""
+def _confirm_pending(conv: str | None = None) -> bool:
+    """Is a send/post/PC action waiting for a yes in `conv` (any conversation if None)?"""
     now = time.time()
-    return any(now - d.get("ts", now) <= PENDING_SECONDS for d in _DRAFTS.values())
+    drafts = (
+        _DRAFTS.values() if conv is None else [_DRAFTS[conv]] if conv in _DRAFTS else []
+    )
+    return any(now - d.get("ts", now) <= PENDING_SECONDS for d in drafts)
 
 
 OWNER_FRESH_SECONDS = 15  # how long a judged owner match vouches for what follows
@@ -2131,7 +2134,9 @@ async def ultron_voice_learn(request: Request) -> dict[str, Any]:
 
 
 @ultron_router.post("/v1/ultron/voice/check")
-async def ultron_voice_check(request: Request, rate: int = 16000) -> dict[str, Any]:
+async def ultron_voice_check(
+    request: Request, rate: int = 16000, conv: str | None = None
+) -> dict[str, Any]:
     """Is this the owner talking? Body: raw 16-bit mono PCM at `rate` Hz (no decoding,
     so it's fast: the window checks each sentence its browser ears heard)."""
     _check(request)
@@ -2180,7 +2185,7 @@ async def ultron_voice_check(request: Request, rate: int = 16000) -> dict[str, A
     except Exception:  # a broken model must never make Ultron deaf
         logger.warning("Voice check failed", exc_info=True)
         score = None
-    if score is None and _confirm_pending():
+    if score is None and _confirm_pending(conv):
         # A short "yes" can't be told apart from someone else's, and right now a yes
         # sends, posts or runs something: only a voice we could judge may answer (#81).
         logger.info(

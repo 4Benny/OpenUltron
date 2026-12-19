@@ -49,7 +49,7 @@ describe('checkOwnerPcm', () => {
     expect(await checkOwnerPcm(pcm, 16000)).toEqual({ owner: false, short: false });
 
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe('/v1/ultron/voice/check?rate=16000');
+    expect(url).toBe('/v1/ultron/voice/check?rate=16000&conv=voice');
     expect(init.method).toBe('POST');
     expect(init.body).toBe(pcm);
     expect((init.headers as Record<string, string>)['Content-Type']).toBe('application/octet-stream');
@@ -77,7 +77,7 @@ describe('checkOwnerPcm', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
     expect(await checkOwnerPcm(new Int16Array(19200), 192000)).toEqual({ owner: false, short: true });
-    expect(fetchMock.mock.calls[1][0]).toBe('/v1/ultron/voice/check?rate=16000');
+    expect(fetchMock.mock.calls[1][0]).toBe('/v1/ultron/voice/check?rate=16000&conv=voice');
   });
 
   it('gives up on a hung server and fails open', async () => {
@@ -116,7 +116,7 @@ describe('isOwnerBlob', () => {
     expect(await isOwnerBlob(new Blob([new Uint8Array(4000)]))).toEqual({ owner: false, short: false });
 
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe('/v1/ultron/voice/check?rate=16000');
+    expect(url).toBe('/v1/ultron/voice/check?rate=16000&conv=voice');
     expect((init.body as Int16Array).length).toBe(16000 * 2); // samples, not seconds
   });
 

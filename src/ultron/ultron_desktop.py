@@ -324,7 +324,7 @@ def owner_voice(audio: np.ndarray) -> bool:
     try:
         r = httpx.post(
             f"{API}/v1/ultron/voice/check",
-            params={"rate": SR},
+            params={"rate": SR, "conv": "desktop"},
             content=pcm,
             headers={"Content-Type": "application/octet-stream"},
             timeout=5,

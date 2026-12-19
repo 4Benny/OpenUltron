@@ -114,6 +114,10 @@ def test_short_clip_cannot_answer_a_pending_yes(monkeypatch):
     ultron_brain._DRAFTS["voice"] = {"ts": time.time(), "kind": "pc", "say": "?"}
     got = c.post(url, content=yes).json()
     assert got == {"owner": False, "score": None, "too_short": True}
+    # Only the asking conversation's action counts: a short yes in the desktop app
+    # can't answer the window's question, so it isn't held back by it.
+    assert c.post(url + "&conv=desktop", content=yes).json()["owner"] is True
+    assert c.post(url + "&conv=voice", content=yes).json()["owner"] is False
     assert c.post(url, content=b"").json()["owner"] is False  # nothing to judge at all
     # An expired question no longer holds anything back.
     ultron_brain._DRAFTS["voice"]["ts"] = time.time() - ultron_brain.PENDING_SECONDS - 1
