@@ -1978,6 +1978,15 @@ def _stream_error_reply(exc: Exception) -> str:
                 f" Sorry, the fallback model ({LOCAL_MODEL}) isn't installed. "
                 f"Pull it with ollama pull {LOCAL_MODEL}, or start OmniRoute."
             )
+        # Ollama says why ({"error": "model requires more system memory..."});
+        # OpenAI-style APIs nest it under error.message.
+        try:
+            err = exc.response.json().get("error")
+            why = str(err.get("message") if isinstance(err, dict) else err or "")
+        except Exception:
+            why = ""
+        if why:
+            return f" Sorry, the model request failed: {why[:160].rstrip('.')}."
         return (
             " Sorry, the model request failed. "
             "Check your provider key, OmniRoute, or Ollama."
@@ -2035,7 +2044,7 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
                 elif req.events:
                     yield event_frame(item)
         except Exception as exc:
-            logger.warning("Ultron stream failed: %s", exc)
+            logger.warning("Ultron stream failed: %s", exc, exc_info=True)
             if req.events:
                 yield event_frame({"type": "error"})
             yield _stream_error_reply(exc)

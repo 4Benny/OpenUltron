@@ -139,6 +139,17 @@ def test_route_reports_actionable_model_connection_errors(brain, monkeypatch):
     res404 = _client().post("/v1/ultron/reply/stream", json={"messages": MSGS})
     assert "ollama pull" in res404.text
 
+    def fail_500(*_a, **_k):
+        req = httpx.Request("POST", "http://localhost:11434/v1/chat/completions")
+        why = "model requires more system memory (5.6 GiB) than is available"
+        resp = httpx.Response(500, json={"error": why}, request=req)
+        raise httpx.HTTPStatusError("server error", request=req, response=resp)
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(brain, "reply_events", fail_500)
+    res500 = _client().post("/v1/ultron/reply/stream", json={"messages": MSGS})
+    assert "requires more system memory (5.6 GiB)" in res500.text
+
     def fail_generic(*_a, **_k):
         raise RuntimeError("boom")
         yield  # pragma: no cover
