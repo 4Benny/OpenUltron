@@ -114,7 +114,7 @@ def _split(body: str, mark: str) -> tuple[str, list[dict]]:
     return "".join(text), frames
 
 
-def test_route_reports_actionable_model_connection_errors(brain, monkeypatch):
+def test_route_reports_actionable_model_connection_errors(brain, monkeypatch, caplog):
     import httpx
 
     def fail_connect(*_a, **_k):
@@ -147,8 +147,11 @@ def test_route_reports_actionable_model_connection_errors(brain, monkeypatch):
         yield  # pragma: no cover
 
     monkeypatch.setattr(brain, "reply_events", fail_500)
-    res500 = _client().post("/v1/ultron/reply/stream", json={"messages": MSGS})
-    assert "requires more system memory (5.6 GiB)" in res500.text
+    with caplog.at_level("WARNING", logger=brain.logger.name):
+        res500 = _client().post("/v1/ultron/reply/stream", json={"messages": MSGS})
+    assert "Check your provider key" in res500.text
+    assert "5.6 GiB" not in res500.text  # spoken generic, the reason is logged
+    assert "requires more system memory (5.6 GiB)" in caplog.text
 
     def fail_generic(*_a, **_k):
         raise RuntimeError("boom")

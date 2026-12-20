@@ -77,7 +77,7 @@ describe('shouldFallbackOnEmptyEnd', () => {
   it('resets the rapid-end counter when speech or normal idle timeout occurs', () => {
     expect(shouldFallbackOnEmptyEnd(true, false, 100, 2)).toEqual({ fallbackToWhisper: false, nextRapidEnds: 0 });
     expect(shouldFallbackOnEmptyEnd(false, true, 100, 2)).toEqual({ fallbackToWhisper: false, nextRapidEnds: 0 });
-    expect(shouldFallbackOnEmptyEnd(false, false, 6000, 2)).toEqual({ fallbackToWhisper: false, nextRapidEnds: 0 });
+    expect(shouldFallbackOnEmptyEnd(false, false, 2500, 2)).toEqual({ fallbackToWhisper: false, nextRapidEnds: 0 });
   });
 
   it('counts Edge-style empty ends that stay open a second or more (#77)', () => {

@@ -79,9 +79,9 @@ export function shouldFallbackOnEmptyEnd(
   hadExpectedNoSpeech: boolean,
   durationMs: number,
   consecutiveRapidEnds: number,
-  // Chrome reports no-speech before an idle session ends; Edge with online speech
-  // off can stay open a second or more and end with nothing (#77).
-  thresholdMs = 4000,
+  // Edge with online speech off can stay open about a second and end with nothing
+  // (#77); kept short so a normal pause in Chrome doesn't count.
+  thresholdMs = 2000,
   limit = 3,
 ): { fallbackToWhisper: boolean; nextRapidEnds: number } {
   if (hadResult || hadExpectedNoSpeech || durationMs >= thresholdMs) {

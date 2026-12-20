@@ -1978,15 +1978,13 @@ def _stream_error_reply(exc: Exception) -> str:
                 f" Sorry, the fallback model ({LOCAL_MODEL}) isn't installed. "
                 f"Pull it with ollama pull {LOCAL_MODEL}, or start OmniRoute."
             )
-        # Ollama says why ({"error": "model requires more system memory..."});
-        # OpenAI-style APIs nest it under error.message.
+        # The provider's reason (e.g. Ollama's "model requires more system memory")
+        # goes to the log, not out loud: it can be long or name models and accounts.
         try:
-            err = exc.response.json().get("error")
-            why = str(err.get("message") if isinstance(err, dict) else err or "")
-        except Exception:
+            why = exc.response.text[:500]
+        except Exception:  # a streamed response that was never read
             why = ""
-        if why:
-            return f" Sorry, the model request failed: {why[:160].rstrip('.')}."
+        logger.warning("Model request failed (%s): %s", exc.response.status_code, why)
         return (
             " Sorry, the model request failed. "
             "Check your provider key, OmniRoute, or Ollama."
