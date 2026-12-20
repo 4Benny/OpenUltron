@@ -86,8 +86,13 @@ def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
     base, key_name, default = PROVIDERS[name]
     base = os.environ.get("ULTRON_API_BASE", base).rstrip("/")
     key = os.environ.get(key_name) or _load_keys().get(key_name, "")
-    if model == CLOUD_MODEL:  # OmniRoute's combo name means nothing to a provider
+    if model in (
+        CLOUD_MODEL,
+        "ultron-free",
+    ):  # OmniRoute's combo name means nothing to a provider
         model = default
+    elif name == "nvidia" and model.startswith("nvidia/") and model.count("/") >= 2:
+        model = model.removeprefix("nvidia/")
     return f"{base}/chat/completions", {"Authorization": f"Bearer {key}"}, model
 
 
