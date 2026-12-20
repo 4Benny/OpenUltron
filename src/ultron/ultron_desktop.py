@@ -221,7 +221,9 @@ def ensure_services() -> None:
         _CHILDREN.append(
             subprocess.Popen(
                 [
-                    str(ROOT / ".venv" / "Scripts" / "ultron.exe"),
+                    str(ROOT / ".venv" / "Scripts" / "python.exe"),
+                    "-m",
+                    "ultron.cli",
                     "gui",
                     "--no-browser",
                     "--no-server",
