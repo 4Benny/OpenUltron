@@ -144,24 +144,43 @@ def _confirm_pending(conv: str | None = None) -> bool:
     return any(now - d.get("ts", now) <= PENDING_SECONDS for d in drafts)
 
 
-OWNER_FRESH_SECONDS = 15  # how long a judged owner match vouches for what follows
-_OWNER_HEARD_AT = 0.0  # last time /voice/check matched the owner's voice
+OWNER_FRESH_SECONDS = 15  # how long a judged owner match vouches for the answer
+# conversation id -> (ts of the pending draft it vouches for, when the owner was heard)
+_OWNER_MATCH: dict[str, tuple[Any, float]] = {}
 _UNVERIFIED = (
     " I couldn't confirm that was your voice, so I haven't done it."
     " Say it again a little longer, or type it."
 )
 
 
-def _unverified_spoken_reply(conv: str, spoken: bool) -> bool:
-    """A spoken answer to this conversation's pending action with no owner voice
-    match just before it: the client skipped the check, timed out or failed open.
-    The window only advises; this is what stops that answer running the action (#81)."""
+def _unverified_spoken_reply(
+    conv: str, spoken: bool, messages: list[dict[str, Any]]
+) -> bool:
+    """A spoken answer that would run this conversation's pending action, with no
+    owner voice match for that same action just before it: the client skipped the
+    check, timed out or failed open. The window only advises; this is what stops
+    that answer running the action (#81). Declining always goes through."""
     draft = _DRAFTS.get(conv)
     if not spoken or not draft or time.time() - draft.get("ts", 0) > PENDING_SECONDS:
         return False
     from ultron import voice_id
 
-    return voice_id.active() and time.time() - _OWNER_HEARD_AT > OWNER_FRESH_SECONDS
+    last = next(
+        (
+            str(m.get("content") or "")
+            for m in reversed(messages)
+            if m.get("role") == "user"
+        ),
+        "",
+    )
+    # Only what _approved would act on: a yes, or a yes restating a PC action.
+    runs = _YES.match(last) or (
+        draft.get("kind") == "pc" and _restates(last, draft.get("say", ""))
+    )
+    if not voice_id.active() or not runs:
+        return False
+    ts, at = _OWNER_MATCH.pop(conv, (None, 0.0))  # one match vouches for one answer
+    return ts != draft.get("ts") or time.time() - at > OWNER_FRESH_SECONDS
 
 
 _FINAL: dict[str, str] = {}  # conversation id -> private local answer to show as-is
@@ -1895,7 +1914,7 @@ def ultron_apps(request: Request, day: str = "today") -> dict[str, Any]:
 @ultron_router.post("/v1/ultron/reply")
 def ultron_reply(req: _ReplyRequest, request: Request) -> dict[str, Any]:
     _check(request, json_body=True)
-    if _unverified_spoken_reply(req.conversation_id, req.spoken):
+    if _unverified_spoken_reply(req.conversation_id, req.spoken, req.messages):
         return {"text": _UNVERIFIED.strip(), "draft_pending": True}
     text, pending = reply(req.conversation_id, req.messages)
     from ultron.server import assistant_tools
@@ -1917,7 +1936,7 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
         from ultron.server import assistant_tools
 
         said = ""  # each sentence is remembered as soon as it's complete
-        if _unverified_spoken_reply(req.conversation_id, req.spoken):
+        if _unverified_spoken_reply(req.conversation_id, req.spoken, req.messages):
             yield _UNVERIFIED
             return
         try:
@@ -2194,9 +2213,8 @@ async def ultron_voice_check(
         )
         return {"owner": False, "score": None, "too_short": True}
     owner = score is None or score >= voice_id.THRESHOLD
-    if score is not None and owner:
-        global _OWNER_HEARD_AT
-        _OWNER_HEARD_AT = time.time()
+    if score is not None and owner and conv in _DRAFTS:
+        _OWNER_MATCH[conv] = (_DRAFTS[conv].get("ts"), time.time())
     logger.info(
         "Voice check %.1f s: score %s, owner %s", len(clip) / voice_id.SR, score, owner
     )

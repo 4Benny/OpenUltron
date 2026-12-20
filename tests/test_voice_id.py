@@ -231,9 +231,10 @@ def test_desktop_asks_the_server_so_a_short_yes_cant_answer_a_pending_action(
     assert ultron_desktop.owner_voice(yes)
 
 
-def test_server_wont_run_a_spoken_yes_without_a_recent_owner_match(monkeypatch):
-    # #81: the window's voice check only advises. A spoken yes whose check was
-    # skipped, timed out or failed open must not run the pending action.
+def test_server_wont_run_a_spoken_yes_without_a_matching_owner_check(monkeypatch):
+    # #81: the window's voice check only advises. A spoken yes runs a pending action
+    # only right after an owner match for that conversation and that action, once.
+    import itertools
     import time
 
     from fastapi import FastAPI
@@ -242,15 +243,18 @@ def test_server_wont_run_a_spoken_yes_without_a_recent_owner_match(monkeypatch):
     from ultron.server import ultron_brain
 
     monkeypatch.setattr(voice_id, "active", lambda: True)
+    monkeypatch.setattr(voice_id, "score", lambda clip: 0.5)  # judged: the owner
     monkeypatch.setattr(ultron_brain, "_DRAFTS", {})
-    monkeypatch.setattr(ultron_brain, "_OWNER_HEARD_AT", 0.0)
+    monkeypatch.setattr(ultron_brain, "_OWNER_MATCH", {})
     app = FastAPI()
     app.include_router(ultron_brain.ultron_router)
     c = TestClient(app, base_url="http://127.0.0.1")
+    stamps = itertools.count(time.time())
+    refused = "couldn't confirm that was your voice"
 
-    def draft():  # an unknown module, so an accepted yes runs nothing
-        ultron_brain._DRAFTS["voice"] = {
-            "ts": time.time(),
+    def draft(conv="voice"):  # an unknown module, so an accepted yes runs nothing
+        ultron_brain._DRAFTS[conv] = {
+            "ts": next(stamps),
             "kind": "pc",
             "mod": "nope",
             "say": "?",
@@ -258,24 +262,49 @@ def test_server_wont_run_a_spoken_yes_without_a_recent_owner_match(monkeypatch):
             "args": {},
         }
 
-    def yes(**extra):
-        body = {"messages": [{"role": "user", "content": "yes"}], **extra}
+    def owner_heard(conv="voice"):
+        pcm = np.zeros(16000, np.int16).tobytes()
+        url = f"/v1/ultron/voice/check?rate=16000&conv={conv}"
+        assert c.post(url, content=pcm).json()["owner"]
+
+    def say(text, **extra):
+        body = {"messages": [{"role": "user", "content": text}], **extra}
         return c.post("/v1/ultron/reply/stream", json=body).text
 
     draft()
-    assert "couldn't confirm that was your voice" in yes(spoken=True)
+    assert refused in say("yes", spoken=True)  # no check at all
     assert "voice" in ultron_brain._DRAFTS  # still waiting for the owner
-    assert yes() == "That action is disabled."  # typed: no voice to check
+    assert say("yes") == "That action is disabled."  # typed: no voice to check
 
-    # A clip judged to be the owner vouches for the spoken reply right after it.
+    # A match for this conversation's pending action vouches for one answer.
     draft()
-    monkeypatch.setattr(voice_id, "score", lambda clip: 0.5)
-    pcm = np.zeros(16000, np.int16).tobytes()
-    assert c.post("/v1/ultron/voice/check?rate=16000", content=pcm).json()["owner"]
-    assert yes(spoken=True) == "That action is disabled."
+    owner_heard()
+    same = dict(ultron_brain._DRAFTS["voice"])
+    assert say("yes", spoken=True) == "That action is disabled."
+
+    # ...only once: with the very same action pending again, the used match is gone.
+    ultron_brain._DRAFTS["voice"] = same
+    assert refused in say("yes", spoken=True)
+
+    # A match from another conversation doesn't count.
+    draft()
+    draft("desktop")
+    owner_heard("desktop")
+    assert refused in say("yes", spoken=True)
+
+    # Nor one for an older draft that was replaced since.
+    draft()
+    owner_heard()
+    draft()
+    assert refused in say("yes", spoken=True)
+
+    # Declining always goes through, voice confirmed or not.
+    draft()
+    assert say("no", spoken=True) == "Okay, cancelled."
+    draft()
+    assert say("cancel that", spoken=True) == "Okay, cancelled."
 
     # Voice ID off: nothing to check.
     draft()
-    monkeypatch.setattr(ultron_brain, "_OWNER_HEARD_AT", 0.0)
     monkeypatch.setattr(voice_id, "active", lambda: False)
-    assert yes(spoken=True) == "That action is disabled."
+    assert say("yes", spoken=True) == "That action is disabled."
