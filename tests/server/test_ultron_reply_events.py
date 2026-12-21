@@ -142,6 +142,7 @@ def test_route_reports_actionable_model_connection_errors(brain, monkeypatch, ca
     def fail_500(*_a, **_k):
         req = httpx.Request("POST", "http://localhost:11434/v1/chat/completions")
         why = "model requires more system memory (5.6 GiB) than is available"
+        why += " for key sk-abcdefghijklmnopqrstu"  # bodies can echo the request
         resp = httpx.Response(500, json={"error": why}, request=req)
         raise httpx.HTTPStatusError("server error", request=req, response=resp)
         yield  # pragma: no cover
@@ -152,6 +153,15 @@ def test_route_reports_actionable_model_connection_errors(brain, monkeypatch, ca
     assert "Check your provider key" in res500.text
     assert "5.6 GiB" not in res500.text  # spoken generic, the reason is logged
     assert "requires more system memory (5.6 GiB)" in caplog.text
+    assert "sk-abcdefghijklmnopqrstu" not in caplog.text  # redacted before logging
+
+    # A streamed error body that was never read still gets the generic line.
+    req = httpx.Request("POST", "http://localhost:11434/v1/chat/completions")
+    unread = httpx.Response(502, request=req, stream=httpx.ByteStream(b"bad gateway"))
+    err = httpx.HTTPStatusError("bad gateway", request=req, response=unread)
+    assert "Check your provider key" in brain._stream_error_reply(err)
+    timeout = httpx.ReadTimeout("slow", request=req)
+    assert "timed out" in brain._stream_error_reply(timeout)
 
     def fail_generic(*_a, **_k):
         raise RuntimeError("boom")

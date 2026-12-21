@@ -1981,7 +1981,8 @@ def _stream_error_reply(exc: Exception) -> str:
         # The provider's reason (e.g. Ollama's "model requires more system memory")
         # goes to the log, not out loud: it can be long or name models and accounts.
         try:
-            why = exc.response.text[:500]
+            # Redacted: provider bodies can echo the request (keys, messages).
+            why = redact(exc.response.text[:500])
         except Exception:  # a streamed response that was never read
             why = ""
         logger.warning("Model request failed (%s): %s", exc.response.status_code, why)
