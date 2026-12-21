@@ -1361,7 +1361,12 @@ function deformPoint(p) {
 
 // ------------------------------------------------------------------------------------------------ the Ultron window
 const OK_PARENT = (o) => { try { const u = new URL(o); return ['localhost', '127.0.0.1', 'tauri.localhost'].includes(u.hostname) && u.port === location.port; } catch { return false; } };
-addEventListener('message', (e) => { if (OK_PARENT(e.origin) && e.data?.state) setState(e.data.state, 'ultron'); });
+let paused = false;                                                // the orb is showing instead: draw nothing
+addEventListener('message', (e) => {
+  if (!OK_PARENT(e.origin)) return;
+  if (e.data?.state) setState(e.data.state, 'ultron');
+  if (typeof e.data?.paused === 'boolean') paused = e.data.paused;
+});
 
 // ------------------------------------------------------------------------------------------------ sizing & loop
 function fit() {
@@ -1379,7 +1384,7 @@ const FRAME_MS = /Android/.test(navigator.userAgent) ? 31 : 15.5;  // phones: 30
 let last = performance.now(), drawn = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  if (now - drawn < FRAME_MS) return;                              // 60 FPS is enough behind the Ultron window
+  if (paused || now - drawn < FRAME_MS) return;                              // 60 FPS is enough behind the Ultron window
   drawn = now;
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;   // never negative: the first frame can be older than `last`
   clock.t += dt; U.uTime.value = clock.t;

@@ -512,6 +512,14 @@ export function UltronPage() {
   // It runs from the other local host name, so the browser gives it its own process: its heavy start-up
   // and rendering never stall this window.
   const humanoidRef = useRef<HTMLIFrameElement>(null);
+  // Once loaded, the humanoid stays: on Android a new frame's WebGL can stay black after
+  // switching to the orb and back (#136). Hidden, it is paused instead.
+  const humanoidKept = useRef(false);
+  if (look === 'humanoid') humanoidKept.current = true;
+  useEffect(() => {
+    // shortcut: lost if sent before the frame loads; it then draws unseen until the next switch
+    humanoidRef.current?.contentWindow?.postMessage({ paused: look !== 'humanoid' }, '*');
+  }, [look]);
   // Phone: same origin is fine (the sandbox already gives the frame an opaque origin).
   const humanoidOrigin = onPhone() ? '' : `${location.protocol}//${location.hostname === 'localhost' ? '127.0.0.1' : 'localhost'}:${location.port}`;
   useEffect(() => {
@@ -1542,8 +1550,8 @@ export function UltronPage() {
             ))}
         </div>
       )}
-      {look === 'humanoid' && (
-        <div className="jv-humanoid" style={covered ? { display: 'none' } : undefined} aria-hidden>
+      {humanoidKept.current && (
+        <div className="jv-humanoid" style={covered ? { display: 'none' } : look !== 'humanoid' ? { opacity: 0 } : undefined} aria-hidden>
           <iframe ref={humanoidRef} src={`${humanoidOrigin}/sentinel/index.html`} title="Ultron humanoid" tabIndex={-1}
             // its own opaque origin: code it loads from the CDN can never call Ultron's API
             sandbox="allow-scripts"
