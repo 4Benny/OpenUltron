@@ -274,6 +274,14 @@ def test_server_wont_run_a_spoken_yes_without_a_matching_owner_check(monkeypatch
     draft()
     assert refused in say("yes", spoken=True)  # no check at all
     assert "voice" in ultron_brain._DRAFTS  # still waiting for the owner
+    plain = c.post(
+        "/v1/ultron/reply",
+        json={"messages": [{"role": "user", "content": "yes"}], "spoken": True},
+    ).json()
+    assert (
+        refused in plain["text"] and plain["draft_pending"]
+    )  # the non-stream route too
+    assert "voice" in ultron_brain._DRAFTS
     assert say("yes") == "That action is disabled."  # typed: no voice to check
 
     # A match for this conversation's pending action vouches for one answer.
@@ -308,3 +316,34 @@ def test_server_wont_run_a_spoken_yes_without_a_matching_owner_check(monkeypatch
     draft()
     monkeypatch.setattr(voice_id, "active", lambda: False)
     assert say("yes", spoken=True) == "That action is disabled."
+
+
+def test_desktop_drops_a_heard_command_that_is_not_the_owners(monkeypatch):
+    # #81: _hear stops at the owner check, so a stranger's words never reach the brain.
+    import threading
+    from types import SimpleNamespace
+
+    from ultron import ultron_desktop
+
+    asked = threading.Event()
+    app = SimpleNamespace(
+        s={"pause_s": -1},  # stop listening after one quiet chunk
+        set_state=lambda _state: None,
+        mouth=SimpleNamespace(echo=lambda _t: False, say=lambda _t: None),
+        brain=SimpleNamespace(ask=lambda _t: asked.set()),
+        conversing=False,
+    )
+    stream = SimpleNamespace(read=lambda n: (np.zeros((n, 1), np.int16), False))
+    stt = SimpleNamespace(
+        transcribe=lambda *_a, **_k: ([SimpleNamespace(text="send it")], None)
+    )
+    ears = ultron_desktop.Ears(app)
+
+    def hear(owner):
+        monkeypatch.setattr(ultron_desktop, "owner_voice", lambda _audio: owner)
+        ears._hear(stream, stt, [np.zeros(1600, np.int16)], 0.0, False)
+
+    hear(False)
+    assert not asked.wait(0.2) and not app.conversing
+    hear(True)  # the same words in the owner's voice do go through
+    assert asked.wait(2) and app.conversing
