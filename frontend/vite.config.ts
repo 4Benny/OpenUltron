@@ -1,5 +1,5 @@
 import path from 'path';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -17,6 +17,33 @@ const omniTarget = (process.env.OMNIROUTE_URL || 'http://127.0.0.1:20128')
   .replace(/\/+$/, '');
 const omniKey = (process.env.OMNIROUTE_API_KEY || '').trim();
 
+// The humanoid page runs in a sandboxed frame (origin "null"), and module scripts are fetched
+// with CORS, so a script file from our own server would be refused. Inline its bundle instead.
+function inlineSentinel(): Plugin {
+  return {
+    name: 'inline-sentinel',
+    enforce: 'post',
+    configureServer(server) {
+      // Dev serves those modules one by one: let the sandboxed frame load scripts (only scripts).
+      server.middlewares.use((req, res, next) => {
+        if (req.headers.origin === 'null' && req.headers['sec-fetch-dest'] === 'script') res.setHeader('Access-Control-Allow-Origin', 'null');
+        next();
+      });
+    },
+    generateBundle(_, bundle) {
+      const page = bundle['sentinel/index.html'];
+      const js = Object.values(bundle).find((c) => c.type === 'chunk' && c.name === 'sentinel');
+      if (page?.type !== 'asset' || js?.type !== 'chunk') return;
+      const code = js.code.replace(/^import"\.\/modulepreload-polyfill-[\w-]+\.js";/, '');
+      if (/(?:from|import)\s*\(?"\.\//.test(code)) this.error('sentinel imports another chunk; it must stay one file');
+      delete bundle[js.fileName];
+      page.source = String(page.source)
+        .replace(/<script type="module" crossorigin src="[^"]+"><\/script>/, () => `<script type="module">${code.replace(/<\/script/gi, '<\\/script')}</script>`)
+        .replace(/<link rel="(?:modulepreload|manifest)"[^>]*>|<script id="vite-plugin-pwa:register-sw"[^>]*><\/script>/g, '');
+    },
+  };
+}
+
 export default defineConfig({
   define: {
     'import.meta.env.VITE_ULTRON_CLOUD_MODEL': JSON.stringify(
@@ -31,6 +58,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    inlineSentinel(),
     VitePWA({
       registerType: 'autoUpdate',
       manifest: {
@@ -57,6 +85,11 @@ export default defineConfig({
     // Preserve the Vite 6 browser baseline for existing desktop webviews.
     target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14'],
     rolldownOptions: {
+      // The humanoid is its own page (a sandboxed frame), so three.js ships with the app.
+      input: {
+        main: path.resolve(import.meta.dirname, 'index.html'),
+        sentinel: path.resolve(import.meta.dirname, 'sentinel/index.html'),
+      },
       output: {
         codeSplitting: {
           groups: [
