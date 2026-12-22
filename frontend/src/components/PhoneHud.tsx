@@ -245,6 +245,7 @@ const CSS = `
 .jv-thinking .ph-core svg .arc{opacity:1;animation:jv-rot 1.3s linear infinite}
 .jv-look-humanoid .ph-core{opacity:0;flex:1 1 auto;height:0}
 .jv-look-humanoid .ph::after{content:"";position:absolute;inset:auto 0 0;height:52%;z-index:-1;background:linear-gradient(transparent,rgba(5,1,2,.92) 62%);pointer-events:none}
+.jv-look-humanoid .ph-seeing::after{display:none} /* the camera's buttons sit under this shade (#136) */
 .ph-say{flex:0 1 auto;min-height:0;display:flex;flex-direction:column;align-items:center;padding:4px 26px 18px;margin-bottom:auto;text-align:center}
 .jv-look-humanoid .ph-say{margin-bottom:0}
 .ph-state{margin:0 0 10px;font-size:14px;color:var(--muted)}
