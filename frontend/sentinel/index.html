@@ -1178,6 +1178,8 @@ async function loadDefaultBust() {
   } catch (e) { console.warn('Sentinel: head scan unavailable, using the procedural bust.', e); }
   setBust([buildHead(), buildNeck(), buildTorso()]);
   st.bust = 'procedural';
+  // Offline at start (airplane mode, a dropped connection): swap in the scan once back online.
+  addEventListener('online', () => { if (st.bust === 'procedural') loadDefaultBust(); }, { once: true });
 }
 
 rnd = mulberry32(5);
