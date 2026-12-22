@@ -385,7 +385,8 @@ class Mouth:
         threading.Thread(target=self._loop, daemon=True, name="ultron-mouth").start()
 
     def say(self, text: str) -> None:
-        if re.search(r"[a-z0-9]", text, re.I):
+        # A letter or digit in any script: Russian or Hindi replies were dropped (#160).
+        if re.search(r"[^\W_]", text):
             self.q.put((self.gen, text))
 
     def stop(self) -> None:
