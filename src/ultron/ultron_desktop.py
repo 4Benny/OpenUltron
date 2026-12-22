@@ -323,6 +323,25 @@ def report_state(state: str) -> None:
     threading.Thread(target=post, daemon=True).start()
 
 
+def owner_voice(audio: np.ndarray) -> bool:
+    """Ask the server whether the owner said this. Unlike the local voice_id check,
+    it refuses a clip too short to judge while a send or PC action waits for a yes (#81)."""
+    pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
+    try:
+        r = httpx.post(
+            f"{API}/v1/ultron/voice/check",
+            params={"rate": SR, "conv": "desktop"},
+            content=pcm,
+            headers={"Content-Type": "application/octet-stream"},
+            timeout=5,
+        )
+        r.raise_for_status()
+        return r.json().get("owner") is not False
+    except Exception as exc:
+        log.warning("Voice check failed, checking locally: %s", exc)
+        return voice_id.is_owner(audio)
+
+
 # -- voice out ------------------------------------------------------------------------
 
 # PortAudio is reset after a mic error; playback must not run while that happens.
@@ -498,7 +517,11 @@ class Brain:
                 "POST",
                 f"{API}/v1/ultron/reply/stream",
                 timeout=180,
-                json={"conversation_id": "desktop", "messages": messages},
+                json={
+                    "conversation_id": "desktop",
+                    "messages": messages,
+                    "spoken": True,
+                },
             ) as r:
                 r.raise_for_status()
                 for delta in r.iter_text():
@@ -743,7 +766,7 @@ class Ears:
                 self.app.mouth.say("Yes, sir?")
                 self.app.conversing = True
             return
-        if not voice_id.is_owner(audio):
+        if not owner_voice(audio):
             log.info("Ignored: not the owner's voice")
             return
         if _LEARN.search(text):
@@ -795,41 +818,91 @@ def _hud_window() -> int:
     return found[0] if found else 0
 
 
+_HUD_LAUNCH_LOCK = threading.Lock()
+
+
+def _focus_hud() -> bool:
+    """Bring an existing HUD window to the front, returning True if one was found."""
+    hwnd = _hud_window()
+    if not hwnd:
+        return False
+    user32 = ctypes.windll.user32
+    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    # Windows only lets a background app raise a window right after a key press.
+    user32.keybd_event(0x12, 0, 0, 0)  # Alt down
+    user32.keybd_event(0x12, 0, 2, 0)  # Alt up
+    user32.SetForegroundWindow(hwnd)
+    return True
+
+
+def _acquire_hud_launch_guard() -> int | None:
+    """Acquire an in-process lock and Windows named mutex so only one HUD launch runs at once."""
+    if not _HUD_LAUNCH_LOCK.acquire(blocking=False):
+        return None
+    if sys.platform != "win32":
+        return 0
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle = k32.CreateMutexW(None, False, "Local\\UltronHudOpening")
+    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+        if handle:
+            k32.CloseHandle(handle)
+        _HUD_LAUNCH_LOCK.release()
+        return None
+    return handle
+
+
+def _release_hud_launch_guard(handle: int) -> None:
+    try:
+        if sys.platform == "win32" and handle:
+            ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle(handle)
+    finally:
+        _HUD_LAUNCH_LOCK.release()
+
+
 def open_hud() -> None:
     """Open the HUD in its own app window (no tabs, no address bar) once the web server
     is up, or bring the one already open to the front."""
-    if hwnd := _hud_window():
-        user32 = ctypes.windll.user32
-        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-        # Windows only lets a background app raise a window right after a key press.
-        user32.keybd_event(0x12, 0, 0, 0)  # Alt down
-        user32.keybd_event(0x12, 0, 2, 0)  # Alt up
-        user32.SetForegroundWindow(hwnd)
+    if _focus_hud():
+        return
+    guard = _acquire_hud_launch_guard()
+    if guard is None:
         return
 
     def go():
-        # Wait for Ultron's own HUD. Another app (e.g. a different vite site) may hold
-        # the default port, so check the page itself, not just that the port is open.
-        url = HUD
-        for _ in range(120):
-            env = os.environ.get("ULTRON_HUD_PORT", "")
-            ports = [int(env)] if env.isdigit() else range(5173, 5183)
-            port = next((p for p in ports if _is_hud(p)), None)
-            if port:
-                url = (
-                    f"http://localhost:{port}/ultron?app=1"  # app=1: the page can float
+        try:
+            # Wait for Ultron's own HUD. Another app (e.g. a different vite site) may hold
+            # the default port, so check the page itself, not just that the port is open.
+            url = HUD
+            for _ in range(120):
+                env = os.environ.get("ULTRON_HUD_PORT", "")
+                ports = [int(env)] if env.isdigit() else range(5173, 5183)
+                port = next((p for p in ports if _is_hud(p)), None)
+                if port:
+                    url = f"http://localhost:{port}/ultron?app=1"  # app=1: the page can float
+                    break
+                time.sleep(1)
+            if _focus_hud():
+                return
+            if EDGE:  # fixed exe paths, arg lists, no shell (semgrep false positive)
+                subprocess.Popen(
+                    [str(EDGE), f"--app={url}", "--window-size=1280,820"],  # nosemgrep
+                    creationflags=NOWIN,
                 )
-                break
-            time.sleep(1)
-        if EDGE:  # fixed exe paths, arg lists, no shell (semgrep false positive)
-            subprocess.Popen(
-                [str(EDGE), f"--app={url}", "--window-size=1280,820"],  # nosemgrep
-                creationflags=NOWIN,
-            )
-        else:
-            webbrowser.open(url)
+            else:
+                webbrowser.open(url)
+            # Keep the guard briefly until Edge creates its window so rapid clicks don't duplicate it.
+            for _ in range(20):
+                if _hud_window():
+                    break
+                time.sleep(0.25)
+        finally:
+            _release_hud_launch_guard(guard)
 
-    threading.Thread(target=go, daemon=True, name="ultron-open-hud").start()
+    try:
+        threading.Thread(target=go, daemon=True, name="ultron-open-hud").start()
+    except BaseException:
+        _release_hud_launch_guard(guard)
+        raise
 
 
 _HUD_RECT: list[int] = []  # where the HUD window was before it floated

@@ -17,6 +17,10 @@ import { PhoneHud, useBack, type Sheet } from '../components/PhoneHud';
 import { LinkQr, PhoneLinkSettings, PhoneScan } from '../components/PhoneLink';
 import { PhoneSetup, type SetupStep } from '../components/PhoneSetup';
 import { answer, cloudNames, forgetPcKeys, gemmaState, pcKeys, routes as phoneRoutes, warmGemma, why } from '../lib/brain';
+import { hydrateVault } from '../lib/vault';
+import { parseCommand, runCommand } from '../lib/commands';
+import { fly, pilotState } from '../lib/pilot';
+import { facts, memoryCommand, memoryNote } from '../lib/skills';
 import { PhoneVision } from '../components/PhoneVision';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
 import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
@@ -294,6 +298,12 @@ export function UltronPage() {
   const [vision, setVision] = useState(false);
   // Pilot mode: Ultron drives the PC; the server owns it, so this only mirrors and switches it.
   const [pilot, setPilot] = useState('');
+  // On a phone, Pilot works in other apps (lib/pilot.ts). It asks for support at every switch-on.
+  const [flying, setFlying] = useState(false);
+  const flyingRef = useRef(flying);
+  flyingRef.current = flying;
+  const [pilotCard, setPilotCard] = useState<'old' | 'off' | 'ready' | null>(null);
+  const tapPilot = () => (flyingRef.current ? setFlying(false) : void pilotState().then(setPilotCard));
   const togglePilot = () =>
     fetch(`${hub()}/v1/ultron/pilot?on=${!pilot}`, { method: 'POST', headers: authHeaders() })
       .then((r) => (r.ok ? r.json() : null))
@@ -343,6 +353,11 @@ export function UltronPage() {
   }, []);
 
   const [phase, setPhase] = useState<Phase>('idle');
+  useEffect(() => {
+    if (!flying || phase !== 'idle') return;
+    const quiet = setTimeout(() => setFlying(false), 5 * 60_000);
+    return () => clearTimeout(quiet);
+  }, [flying, phase]);
   const [log, setLog] = useState<Line[]>([]);
   // Phone app: 'synced' = the PC answers (its brain, voice, history); else 'standalone'.
   const [link, setLinkState] = useState<'pc' | 'synced' | 'standalone'>(onPhone() ? 'standalone' : 'pc');
@@ -370,10 +385,23 @@ export function UltronPage() {
       historyRef.current = past.filter((e) => e.ts > fresh).slice(-10).map((e) => ({ role: e.role === 'ultron' ? 'assistant' : 'user', content: e.text }));
   }, []);
   useEffect(() => {
-    void relink();
-    if (!onPhone()) return;
+    let dead = false;
+    void hydrateVault().then(() => {
+      if (dead) return;
+      const hydrated = loadLink();
+      setPhoneLink(hydrated);
+      setSetup((s) => (s === 'start' && (hydrated.address || cloudNames(hydrated).length) ? null : s));
+      void relink();
+    });
+    if (!onPhone())
+      return () => {
+        dead = true;
+      };
     const id = setInterval(() => void checkLink().then((ok) => setLinkState(ok ? 'synced' : 'standalone')), 15000);
-    return () => clearInterval(id);
+    return () => {
+      dead = true;
+      clearInterval(id);
+    };
   }, [relink]);
   const [draft, setDraft] = useState('');
   // Owner lock: when on, only this window can change or restart Ultron.
@@ -770,8 +798,13 @@ export function UltronPage() {
       void listenOnce(settingsRef.current.lang).then(
         (said) => {
           if (!phoneEarsRef.current || phaseRef.current !== 'listening') return;
-          if (said) heardRef.current(said);
-          else resumeRef.current();
+          if (!said) return resumeRef.current();
+          // The phone's recognizer gives no audio to check: refused while a yes is pending (#81).
+          void checkNoAudio().then((v) => {
+            if (v.owner) return heardRef.current(said);
+            setLog((l) => [...l, { role: 'system', text: ignoredNote(said, v) }]);
+            resumeRef.current();
+          });
         },
         (e) => {
           phoneEarsRef.current = false;
@@ -849,7 +882,7 @@ export function UltronPage() {
 
   // ------------------------------------------------------------- conversation
   const respond = useCallback(
-    async (text: string) => {
+    async (text: string, spoken = false) => {
       const runId = ++runIdRef.current;
       const abort = new AbortController();
       abortRef.current = abort;
@@ -864,6 +897,32 @@ export function UltronPage() {
       if (view) {
         setVision(view !== 'off');
         if (view !== 'on' && view !== 'off') setCam(view);
+        abortRef.current = null;
+        return resume();
+      }
+      if (onPhone() && /^\W*(start |open |turn on )?pilot( mode)?( on)?\W*$/i.test(text)) {
+        if (!flyingRef.current) tapPilot();
+        abortRef.current = null;
+        return go('idle');
+      }
+      const command = onPhone() ? parseCommand(text, isSynced()) : null;
+      const did = (onPhone() && !isSynced() && memoryCommand(text)) || (command && (await runCommand(command)));
+      if (runId !== runIdRef.current) return;
+      if (did) {
+        say({ role: 'ultron', text: did });
+        go('speaking');
+        await playBrowser(did, runId);
+        if (runId !== runIdRef.current) return;
+        abortRef.current = null;
+        return resume();
+      }
+      if (onPhone() && flyingRef.current) {
+        const said = await fly(text, loadLink(), abort.signal);
+        if (runId !== runIdRef.current) return;
+        say({ role: 'ultron', text: said });
+        go('speaking');
+        await playBrowser(said, runId);
+        if (runId !== runIdRef.current) return;
         abortRef.current = null;
         return resume();
       }
@@ -888,7 +947,10 @@ export function UltronPage() {
         { role: 'user', content: 'Who are you, and are you Nemotron or made by NVIDIA?' },
         { role: 'assistant', content: `I am Ultron, ${s.callMe || 'sir'}, an Artificial Intelligence created by your creator.` },
       ];
-      const messages = [{ role: 'system', content: systemPrompt(s) }, ...persona, ...historyRef.current.slice(-HISTORY_LIMIT)];
+      // Away from the PC the phone looks things up itself; linked, the PC's brain does.
+      const known = onPhone() && !isSynced() ? memoryNote() + (await facts(text, abort.signal)) : '';
+      if (runId !== runIdRef.current) return;
+      const messages = [{ role: 'system', content: systemPrompt(s) + known }, ...persona, ...historyRef.current.slice(-HISTORY_LIMIT)];
 
       // Sentences are voiced as soon as they complete, in order, so speech
       // starts long before the whole reply has been generated.
@@ -976,6 +1038,7 @@ export function UltronPage() {
             // events: status frames (effort, tool use) for the orb, mixed into the text
             body: JSON.stringify({
               conversation_id: 'voice',
+              spoken, // heard, not typed: answering a pending action needs a voice match
               messages,
               events: true,
               image: image || undefined,
@@ -1031,7 +1094,7 @@ export function UltronPage() {
         setLocal(route.name === 'Gemma');
         try {
           // Gemma gets the short rules and no worked example: every word costs it time.
-          const asked = route.name === 'Gemma' ? [{ role: 'system', content: systemPrompt(s, true) }, ...historyRef.current.slice(-HISTORY_LIMIT)] : messages;
+          const asked = route.name === 'Gemma' ? [{ role: 'system', content: systemPrompt(s, true) + known }, ...historyRef.current.slice(-HISTORY_LIMIT)] : messages;
           for await (const delta of answer(route, asked, image, abort.signal)) {
             if (runId !== runIdRef.current) return;
             feed(delta);
@@ -1162,7 +1225,7 @@ export function UltronPage() {
         if (!awake) orbBeat('wakeAt');
         said = said.replace(new RegExp(`^.*?${WAKE.source}[,.!?]?\\s*`, 'i'), '') || 'Yes?';
       }
-      await respond(said);
+      await respond(said, true);
     },
     [interrupt, orbBeat, respond, resume],
   );
@@ -1296,8 +1359,8 @@ export function UltronPage() {
     window.addEventListener('offline', warm);
     return () => window.removeEventListener('offline', warm);
   }, [link, setup]);
-  useBack(onPhone() && (vision || !!sheet || showSettings || scan || !!setup), () =>
-    scan ? setScan(false) : setup === 'start' ? closeSetup() : setup ? setSetup('start') : showSettings ? setShowSettings(false) : sheet ? setSheet(null) : setVision(false),
+  useBack(onPhone() && (!!pilotCard || support || vision || !!sheet || showSettings || scan || !!setup), () =>
+    support ? closeSupport() : pilotCard ? setPilotCard(null) : scan ? setScan(false) : setup === 'start' ? closeSetup() : setup ? setSetup('start') : showSettings ? setShowSettings(false) : sheet ? setSheet(null) : setVision(false),
   );
 
   useEffect(() => {
@@ -1578,6 +1641,14 @@ export function UltronPage() {
           callMe={settings.callMe}
           look={look}
           vision={vision}
+          pilot={flying}
+          pilotCard={pilotCard}
+          onPilot={tapPilot}
+          onPilotCard={(next) => {
+            setPilotCard(null);
+            if (next === 'start') setFlying(true);
+            if (next === 'coffee') setSupport(true);
+          }}
           draft={draft}
           sheet={sheet}
           onSheet={setSheet}
@@ -2213,6 +2284,9 @@ export function UltronPage() {
               >
                 Unpair all phones
               </button>
+              <p className="jv-hint">
+                Unpairing blocks phones from this PC, but AI keys already copied stay on the phone. If a phone is lost, replace your AI keys.
+              </p>
             </fieldset>
             )}
             <fieldset>
