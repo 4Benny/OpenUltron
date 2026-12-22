@@ -18,6 +18,7 @@ import re
 import smtplib
 import sys
 import time
+import unicodedata
 from datetime import datetime
 from email.header import decode_header, make_header
 from email.message import EmailMessage
@@ -111,7 +112,18 @@ _YES_AND = re.compile(
     r"^\s*(yes|yeah|yep|ok(ay)?|sure|go ahead|haan?)\b[\s,.!]*(.*)$", re.I
 )
 _YES_FILLER = set("the it that this please now app ultron sir and".split())
-_UNSURE = set("no not don dont cancel stop wait but instead keep".split())
+_UNSURE = set(
+    "no not don dont cancel stop wait but instead keep não nao nahi nahin mat नहीं मत".split()
+)
+
+
+def _words(text: str) -> list[str]:
+    """Whole words in any script. [a-z]+ split "não" into n + o and dropped Devanagari,
+    so "ok, não" or "ok नहीं" passed as a yes (#146)."""
+    text = (
+        unicodedata.normalize("NFC", text).casefold().replace("'", "").replace("’", "")
+    )
+    return [w for w in re.split(r"[\s,.!?;:()\"]+", text) if w]
 
 
 def _restates(said: str, question: str) -> bool:
@@ -120,8 +132,8 @@ def _restates(said: str, question: str) -> bool:
     m = _YES_AND.match(said)
     if not m:
         return False
-    words = set(re.findall(r"[a-z]+", m[3].lower())) - _YES_FILLER
-    asked = re.findall(r"[a-z]+", question.lower())
+    words = set(_words(m[3])) - _YES_FILLER
+    asked = _words(question)
     return not words & _UNSURE and all(
         any(a.startswith(w) for a in asked) for w in words
     )
