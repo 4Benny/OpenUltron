@@ -62,6 +62,7 @@ class QrArgs {
 class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     private var recognizer: SpeechRecognizer? = null
     private var pending: Invoke? = null // the listen call still waiting for a sentence
+    private var disconnects = 0 // error 11s in a row, without a sentence in between
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private val speaking = ConcurrentHashMap<String, Invoke>()
@@ -106,7 +107,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
                 answer(pending, "") // a newer listen replaces it
             }
             pending = invoke
-            begin(invoke, args.lang, retry = true)
+            begin(invoke, args.lang)
         }
     }
 
@@ -114,6 +115,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     private fun answer(invoke: Invoke?, text: String) {
         if (invoke == null || pending !== invoke) return
         pending = null
+        disconnects = 0
         val out = JSObject()
         out.put("text", text)
         invoke.resolve(out)
@@ -127,7 +129,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
 
     // One recognizer, reused. Destroying and re-binding it for every sentence makes some
     // phones' recognition service drop the connection: error 11, ERROR_SERVER_DISCONNECTED.
-    private fun begin(invoke: Invoke, lang: String, retry: Boolean) {
+    private fun begin(invoke: Invoke, lang: String) {
         if (pending !== invoke) return // stopped or replaced while waiting to retry
         val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(activity).also { recognizer = it }
         r.setRecognitionListener(object : RecognitionListener {
@@ -140,12 +142,17 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
                     // silence, nothing matched, or cut off by stop: just listen again
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
                     SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> answer(invoke, "")
-                    // the recognition service went away: start over with a fresh one, once
+                    // The recognition service went away (seen on an Honor and a Pixel 11, also while
+                    // nobody speaks): start over with a fresh one, a few times, slower each time.
                     SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> {
                         recognizer?.destroy()
                         recognizer = null
-                        if (retry) Handler(Looper.getMainLooper()).postDelayed({ begin(invoke, lang, false) }, 300)
-                        else fail(invoke, error)
+                        if (++disconnects <= 3) {
+                            Handler(Looper.getMainLooper()).postDelayed({ begin(invoke, lang) }, 300L * disconnects)
+                        } else {
+                            disconnects = 0
+                            fail(invoke, error)
+                        }
                     }
                     else -> fail(invoke, error)
                 }
