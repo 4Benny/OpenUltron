@@ -3,7 +3,7 @@ import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
-import { cameraCommand, checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type Cam, type PhoneLink } from '../lib/phone';
+import { cameraCommand, checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, shownLook, speakNative, stopNative, type Cam, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
@@ -528,8 +528,14 @@ export function UltronPage() {
   // Ultron's look (orb or humanoid) is saved on the server, so a voice command, this panel and the
   // Settings page agree. It is kept apart from the orb settings: switching must not restart the mic loop.
   const [look, setLookState] = useState<Look>(() => (onPhone() && localStorage.getItem('ultron.look') === 'humanoid' ? 'humanoid' : 'orb'));
+  // Phone: the humanoid takes a while to load, so the orb stays until it can be seen, and it stays
+  // loaded behind the orb after that. The camera view has no look of its own.
+  const [headReady, setHeadReady] = useState(false);
+  const headKept = useRef(false);
+  headKept.current = look === 'humanoid' || (onPhone() && headKept.current);
+  const shown = onPhone() ? shownLook(look, headReady, vision) : look;
   const lookRef = useRef<Look>('orb');
-  lookRef.current = look;
+  lookRef.current = shown;
   const setLook = (v: Look) => {
     setLookState(v);
     if (onPhone()) return localStorage.setItem('ultron.look', v); // the phone's look is its own
@@ -542,6 +548,13 @@ export function UltronPage() {
   const humanoidRef = useRef<HTMLIFrameElement>(null);
   // Phone: same origin is fine (the sandbox already gives the frame an opaque origin).
   const humanoidOrigin = onPhone() ? '' : `${location.protocol}//${location.hostname === 'localhost' ? '127.0.0.1' : 'localhost'}:${location.port}`;
+  useEffect(() => {
+    const seen = (e: MessageEvent) => {
+      if (e.data?.ready && e.source && e.source === humanoidRef.current?.contentWindow) setHeadReady(true);
+    };
+    window.addEventListener('message', seen);
+    return () => window.removeEventListener('message', seen);
+  }, []);
   useEffect(() => {
     if (look !== 'humanoid') return;
     const DESKTOP: Record<string, string> = { hearing: 'listening', follow: 'listening', thinking: 'thinking', speaking: 'speaking' };
@@ -1577,7 +1590,7 @@ export function UltronPage() {
 
   return (
     <div
-      className={`jv ${onPhone() ? 'jv-phone' : ''} jv-${phase} jv-look-${look} ${vision && !onPhone() && visionFloat === 'none' ? 'jv-vision-full' : ''} ${vision && visionFloat === 'app' ? 'jv-vision-mini' : ''}`}
+      className={`jv ${onPhone() ? 'jv-phone' : ''} jv-${phase} jv-look-${shown} ${vision && !onPhone() && visionFloat === 'none' ? 'jv-vision-full' : ''} ${vision && visionFloat === 'app' ? 'jv-vision-mini' : ''}`}
       style={{ '--acc': accent } as React.CSSProperties}
     >
       {vision && onPhone() && <PhoneVision cam={cam} onCam={setCam} onExit={() => setVision(false)} onAsk={ask} />}
@@ -1605,8 +1618,8 @@ export function UltronPage() {
             ))}
         </div>
       )}
-      {look === 'humanoid' && (
-        <div className="jv-humanoid" style={covered ? { display: 'none' } : undefined} aria-hidden>
+      {headKept.current && (
+        <div className="jv-humanoid" style={covered || look !== 'humanoid' ? { display: 'none' } : shown !== look ? { opacity: 0 } : undefined} aria-hidden>
           <iframe ref={humanoidRef} src={`${humanoidOrigin}/sentinel/index.html`} title="Ultron humanoid" tabIndex={-1}
             // its own opaque origin: code it loads from the CDN can never call Ultron's API
             sandbox="allow-scripts"
@@ -1644,6 +1657,7 @@ export function UltronPage() {
           draft={draft}
           sheet={sheet}
           onSheet={setSheet}
+          waking={look === 'humanoid' && !headReady && !vision}
           onLook={() => setLook(look === 'orb' ? 'humanoid' : 'orb')}
           onVision={() => setVision((v) => !v)}
           onSettings={() => setShowSettings(true)}
