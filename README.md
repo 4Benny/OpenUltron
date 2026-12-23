@@ -31,7 +31,7 @@
 
 | 💻 **PC (Windows 10/11)** | 📱 **Phone (Android)** |
 |---|---|
-| 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Node.js 22+](https://nodejs.org) | 1. Download [`Ultron-1.0.4-test-arm64.apk`](https://github.com/codeWithNitish01/OpenUltron/releases/tag/android-v1.0.4-test) on your phone |
+| 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Node.js 22.22+](https://nodejs.org) | 1. Download [`Ultron-1.0.4-test-arm64.apk`](https://github.com/codeWithNitish01/OpenUltron/releases/tag/android-v1.0.4-test) on your phone |
 | 2. Clone the repo and [install it](#on-your-pc-windows) | 2. Open it and allow the install |
 | 3. Double-click **`Start Ultron.cmd`** | 3. Pick how it thinks: your PC, a free AI key, or Google Gemma on the phone itself |
 | 4. Say **"Ultron, what's the weather?"** | 4. Tap the orb and ask **"What's the weather in Pune?"** |
@@ -145,13 +145,13 @@ The link runs over [Tailscale](https://tailscale.com), so only your own devices 
 
 ### On your PC (Windows)
 
-You need **Windows 10/11**, [uv](https://docs.astral.sh/uv/getting-started/installation/), [Node.js 22+](https://nodejs.org) and a microphone.
+You need **Windows 10/11**, [uv](https://docs.astral.sh/uv/getting-started/installation/), [Node.js 22.22+](https://nodejs.org) and a microphone.
 
 ```bash
 git clone https://github.com/codeWithNitish01/OpenUltron.git
 cd OpenUltron
 uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser
-cd frontend && npm install && cd ..
+cd frontend && npx -y npm@11.19.0 install && cd ..
 ```
 
 Grab a free key at **[build.nvidia.com](https://build.nvidia.com)** (starts with `nvapi-`) and set up the free model router in [steps 3 and 4](#3-free-nvidia-nemotron-api-key). Then double-click **`Start Ultron.cmd`** and try:
@@ -215,7 +215,7 @@ Full write-up: [SECURITY-ASSESSMENT.md](SECURITY-ASSESSMENT.md). Found a vulnera
 | OS | Windows 10/11 for the desktop orb, Pilot and most PC control (opening apps by name also works on macOS). The server, CLI and HUD also run on macOS/Linux. |
 | Python | 3.11 – 3.13 |
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) | Python package manager |
-| [Node.js](https://nodejs.org) 22+ | HUD frontend + OmniRoute |
+| [Node.js](https://nodejs.org) 22.22+ | HUD frontend + OmniRoute |
 | [Ollama](https://ollama.com/download) | Local models (optional but recommended) |
 | [Rust](https://rustup.rs) | Only for the native extension (`--group desktop-native`) |
 | A microphone | For voice |
@@ -228,7 +228,7 @@ Full write-up: [SECURITY-ASSESSMENT.md](SECURITY-ASSESSMENT.md). Found a vulnera
 git clone https://github.com/codeWithNitish01/OpenUltron.git
 cd OpenUltron
 uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser --group desktop-native
-cd frontend && npm install && cd ..
+cd frontend && npx -y npm@11.19.0 install && cd ..
 ```
 
 Drop `--group desktop-native` if you do not have Rust installed; everything still works, a little slower.
@@ -400,6 +400,7 @@ Then open **http://localhost:5173/ultron**.
 | "Network error" opening the HUD | Vite listens on `localhost` (IPv6 on some PCs). Use `http://localhost:5173`, not `127.0.0.1`. |
 | Empty replies from Nemotron | Leave `OMNIROUTE_REASONING` unset (default `none`). Reasoning mode spends the whole reply on hidden thinking. |
 | Provider keys "expired" after restart | Set a fixed `STORAGE_ENCRYPTION_KEY` in `~/.omniroute/.env` and re-enter the keys once. |
+| `npm error Unsupported engine` | Your Node.js came with an older npm. Run `npx -y npm@11.19.0 install` in the `frontend` folder instead of `npm install`. |
 | Slow first local reply | Normal: the model loads into memory once (10–20 s), then stays warm. |
 | `ultron gui` won't start after an update | Close any open `ultron chat` window (it locks `ultron.exe`) and run `uv sync` again. |
 | Windows 11 Smart App Control blocks `ultron.exe` (`os error 4551`) | Ultron starts its server and HUD through `python.exe -m ultron.cli` to avoid spawning the unsigned `ultron.exe` launcher. If Windows still blocks a CLI command, run `.venv\Scripts\python.exe -m ultron.cli doctor` instead of `ultron doctor`. |

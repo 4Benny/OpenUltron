@@ -14,7 +14,7 @@ if not exist ".venv\Scripts\python.exe" (
   echo     Install it with uv ^(https://docs.astral.sh/uv/^), in this folder:
   echo       uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser
   echo       cd frontend
-  echo       npm install
+  echo       npx -y npm@11.19.0 install
   echo.
   pause
   exit /b 1
