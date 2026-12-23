@@ -24,9 +24,11 @@ function inlineSentinel(): Plugin {
     name: 'inline-sentinel',
     enforce: 'post',
     configureServer(server) {
-      // Dev serves those modules one by one: let the sandboxed frame load scripts (only scripts).
+      // Dev serves those modules one by one: let the sandboxed frame load them. Any page can send
+      // Origin: null, so allow only the humanoid's script, pre-bundled packages and Vite's client: no source, no ?raw.
+      const frameScripts = /^\/(?:sentinel\/index\.html\?html-proxy&index=\d+\.js|node_modules\/\.vite\/deps\/[\w.-]+\.js(?:\?v=\w+)?|@vite\/client|@react-refresh|node_modules\/vite\/dist\/client\/env\.mjs)$/;
       server.middlewares.use((req, res, next) => {
-        if (req.headers.origin === 'null' && req.headers['sec-fetch-dest'] === 'script') res.setHeader('Access-Control-Allow-Origin', 'null');
+        if (req.headers.origin === 'null' && req.headers['sec-fetch-dest'] === 'script' && frameScripts.test(req.url ?? '')) res.setHeader('Access-Control-Allow-Origin', 'null');
         next();
       });
     },
