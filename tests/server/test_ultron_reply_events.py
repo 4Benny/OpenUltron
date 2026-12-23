@@ -162,6 +162,9 @@ def test_route_reports_actionable_model_connection_errors(brain, monkeypatch, ca
     assert "Check your provider key" in brain._stream_error_reply(err)
     timeout = httpx.ReadTimeout("slow", request=req)
     assert "timed out" in brain._stream_error_reply(timeout)
+    # The brain's own "no model answered" text is spoken as is.
+    no_brain = brain._NoBrain("My AI key is missing.")
+    assert brain._stream_error_reply(no_brain) == " My AI key is missing."
 
     def fail_generic(*_a, **_k):
         raise RuntimeError("boom")
