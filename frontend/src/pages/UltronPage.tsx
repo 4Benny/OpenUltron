@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
-import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
+import { authHeaders, fetchUltronDiagnostics, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { cameraCommand, checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, LOOK_SAID, askedLook, lookCommand, onPhone, saveLink, shownLook, speakNative, stopNative, type Cam, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isHindi, replyIn } from '../lib/language';
@@ -28,7 +28,9 @@ import { fly, pilotState } from '../lib/pilot';
 import { facts, HANDS_NOTE, memoryCommand, memoryNote } from '../lib/skills';
 import { PhoneVision } from '../components/PhoneVision';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
-import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
+import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type BrainErrorDetail, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
+import { ErrorReportPanel } from '../components/ErrorReportPanel';
+import type { ErrorReportInput } from '../lib/errorReport';
 
 /**
  * Ultron voice mode — a holographic HUD around a reactive core.
@@ -372,6 +374,7 @@ export function UltronPage() {
     return () => clearTimeout(quiet);
   }, [flying, phase]);
   const [log, setLog] = useState<Line[]>([]);
+  const [errorReport, setErrorReport] = useState<ErrorReportInput | null>(null);
   // Phone app: 'synced' = the PC answers (its brain, voice, history); else 'standalone'.
   const [link, setLinkState] = useState<'pc' | 'synced' | 'standalone'>(onPhone() ? 'standalone' : 'pc');
   const [phoneLink, setPhoneLink] = useState<PhoneLink>(loadLink);
@@ -981,6 +984,9 @@ export function UltronPage() {
       const s = settingsRef.current;
       orbRef.current.effort = 'easy';
       orbRef.current.tools = 0;
+      // A new question retires the last error: whatever it was about is over, and a
+      // panel that outlives its failure reads as a current one (the X still works).
+      setErrorReport(null);
       go('thinking');
       say({ role: 'user', text });
       if (LEARN_VOICE.test(text)) setTour(VOICE);
@@ -1170,7 +1176,26 @@ export function UltronPage() {
               if (ev.phase === 'start' && visionRef.current && /^(browser_|desktop_|open_app|open_website)/.test(ev.name))
                 visionMini.current?.();
             }
-            else if (ev.type === 'error') orbBeat('errorAt');
+            else if (ev.type === 'error') {
+              orbBeat('errorAt');
+              const detail: BrainErrorDetail | undefined = ev.detail;
+              setErrorReport({
+                message: detail?.message || 'Sorry, something went wrong there.',
+                cause: detail?.cause,
+                steps: detail?.steps,
+                provider: detail?.provider,
+                model: detail?.model || s.model,
+                backend: 'ultron brain (/v1/ultron/reply/stream)',
+                error: detail?.error,
+              });
+              // The wiring goes in the report's Diagnostics section, so a maintainer
+              // sees provider/model/URLs without asking for them. Late by a moment:
+              // it fills the panel that is already on screen.
+              void fetchUltronDiagnostics().then((diagnostics) => {
+                if (!diagnostics || runId !== runIdRef.current) return;
+                setErrorReport((prev) => (prev ? { ...prev, diagnostics } : prev));
+              });
+            }
           };
           for (;;) {
             const { done, value } = await reader.read();
@@ -1883,6 +1908,9 @@ export function UltronPage() {
                 {l.text || <span className="jv-dots" aria-label="thinking">···</span>}
               </p>
             ))}
+            {errorReport && (
+              <ErrorReportPanel report={errorReport} onDismiss={() => setErrorReport(null)} />
+            )}
           </div>
           </div>
         </aside>
@@ -2848,6 +2876,10 @@ const CSS = `
 .jv-voice-actions{display:flex;gap:10px}
 .jv-voice-wait{margin:0;color:var(--muted);font-size:14px;line-height:1.45}
 .jv-voice-status{min-height:1.5em;color:var(--text)!important}
+/* The error panel is written against the app's theme tokens, which follow the OS
+   theme; on the always-dark HUD that is black text on black in light mode. Inside
+   .jv it reads the page's own colours instead. */
+.jv .jv-error{--color-text:var(--text);--color-text-secondary:var(--muted);--color-bg-tertiary:rgba(0,0,0,.45);--color-border:var(--line)}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 @keyframes jv-rot{to{transform:rotate(360deg)}}
 @keyframes jv-blink{50%{opacity:.35}}
