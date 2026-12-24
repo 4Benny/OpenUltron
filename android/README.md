@@ -9,12 +9,12 @@ The Ultron HUD on your phone. It runs in two modes and switches by itself:
   phone itself, and speaks with Android's voice. If one fails, the next one answers. Chats
   are kept on the phone and added to the PC's history the next time it links.
 
-Tested on an Android 14 emulator so far, not yet on a real phone. Download the APK from
+This is a test version: tested in an Android emulator, and run on real Xiaomi, Honor, Samsung, Motorola and Pixel phones. Download the APK from
 [Releases](https://github.com/codeWithNitish01/OpenUltron/releases), or see Build.
 
 ## Set up without a PC
 
-The first start asks how Ultron should think (later: Settings > **Set up Ultron's brain**):
+The first start asks how Ultron should think (later: Settings > **AI and keys**):
 
 - **AI key**: the app opens OpenRouter, NVIDIA or Google (free), or Claude or OpenAI (paid);
   you create a key, copy it, and tap **Paste my key**. It is tried before it is saved. With more than one key, Ultron
@@ -33,7 +33,7 @@ OmniRoute runs on a PC: link the phone to use it.
 2. On the PC, in a terminal: `tailscale serve --bg 8001` (8001 is Ultron's API port;
    use yours). Only devices on your tailnet can reach it.
 3. In the Ultron HUD on the PC: Settings > Phone > **Pair my phone**. It shows a QR code.
-4. On the phone, open Ultron: Settings > **Scan the QR code**, and say yes to linking.
+4. On the phone, open Ultron: Settings > Your PC > Linked to my PC > **Scan the QR code**, and say yes to linking.
    (Or type in the PC address and pairing key shown under the code.)
 
 Tap the core to talk. **Unpair all phones** on the PC locks every phone out at once.
