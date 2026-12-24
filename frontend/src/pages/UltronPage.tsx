@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
-import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
+import { authHeaders, fetchUltronDiagnostics, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { cameraCommand, checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, LOOK_SAID, askedLook, lookCommand, onPhone, saveLink, shownLook, speakNative, stopNative, type Cam, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isHindi, replyIn } from '../lib/language';
@@ -29,7 +29,9 @@ import { fly, pilotState } from '../lib/pilot';
 import { facts, HANDS_NOTE, memoryCommand, memoryNote } from '../lib/skills';
 import { PhoneVision } from '../components/PhoneVision';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
-import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
+import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type BrainErrorDetail, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
+import { ErrorReportPanel } from '../components/ErrorReportPanel';
+import type { ErrorReportInput } from '../lib/errorReport';
 
 /**
  * Ultron voice mode — a holographic HUD around a reactive core.
@@ -373,6 +375,7 @@ export function UltronPage() {
     return () => clearTimeout(quiet);
   }, [flying, phase]);
   const [log, setLog] = useState<Line[]>([]);
+  const [errorReport, setErrorReport] = useState<ErrorReportInput | null>(null);
   // Phone app: 'synced' = the PC answers (its brain, voice, history); else 'standalone'.
   const [link, setLinkState] = useState<'pc' | 'synced' | 'standalone'>(onPhone() ? 'standalone' : 'pc');
   const [phoneLink, setPhoneLink] = useState<PhoneLink>(loadLink);
@@ -519,6 +522,29 @@ export function UltronPage() {
     actions?: { ts: number; tool: string; args: string; result: string }[];
     health?: { score: number; at: number; items: { name: string; score: number; detail: string }[] } | null;
   };
+  // Which brain answers (local, cloud or hybrid) and that each dependency is up. Who answers
+  // depends on the first part — "local" is this PC, though a vision question still posts its
+  // frame to the cloud when a vision key is set — so the mode is worth a permanent chip
+  // rather than a log line; the rest is what turns "Ultron isn't working" into the one thing
+  // that has to be started, pulled or re-keyed.
+  type BrainMode = { mode: 'local' | 'cloud' | 'hybrid' | 'none'; provider: string | null; local_model: string | null };
+  type Health = BrainMode & {
+    ok: boolean;
+    omniroute: { status: string; models: number; text: string };
+    ollama: { status: string; models: number; text: string };
+    mic: { status: string; detail?: string };
+  };
+  const [brain, setBrain] = useState<Health | null>(null);
+  useEffect(() => {
+    const load = () =>
+      fetch(hub() + '/v1/ultron/health', { headers: authHeaders() })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: Health | null) => d && setBrain(d))
+        .catch(() => undefined);
+    load();
+    const id = setInterval(load, 15000);
+    return () => clearInterval(id);
+  }, []);
   const [stats, setStats] = useState<Stats | null>(null);
   const [cpuHist, setCpuHist] = useState<number[]>([]);
   // A gateway error means the server is gone, so the next poll waits longer and the HUD
@@ -1019,6 +1045,9 @@ export function UltronPage() {
       const s = settingsRef.current;
       orbRef.current.effort = 'easy';
       orbRef.current.tools = 0;
+      // A new question retires the last error: whatever it was about is over, and a
+      // panel that outlives its failure reads as a current one (the X still works).
+      setErrorReport(null);
       go('thinking');
       say({ role: 'user', text });
       if (LEARN_VOICE.test(text)) setTour(VOICE);
@@ -1208,7 +1237,26 @@ export function UltronPage() {
               if (ev.phase === 'start' && visionRef.current && /^(browser_|desktop_|open_app|open_website)/.test(ev.name))
                 visionMini.current?.();
             }
-            else if (ev.type === 'error') orbBeat('errorAt');
+            else if (ev.type === 'error') {
+              orbBeat('errorAt');
+              const detail: BrainErrorDetail | undefined = ev.detail;
+              setErrorReport({
+                message: detail?.message || 'Sorry, something went wrong there.',
+                cause: detail?.cause,
+                steps: detail?.steps,
+                provider: detail?.provider,
+                model: detail?.model || s.model,
+                backend: 'ultron brain (/v1/ultron/reply/stream)',
+                error: detail?.error,
+              });
+              // The wiring goes in the report's Diagnostics section, so a maintainer
+              // sees provider/model/URLs without asking for them. Late by a moment:
+              // it fills the panel that is already on screen.
+              void fetchUltronDiagnostics().then((diagnostics) => {
+                if (!diagnostics || runId !== runIdRef.current) return;
+                setErrorReport((prev) => (prev ? { ...prev, diagnostics } : prev));
+              });
+            }
           };
           for (;;) {
             const { done, value } = await reader.read();
@@ -1457,6 +1505,9 @@ export function UltronPage() {
       streamRef.current = stream;
       micAnalyserRef.current = mic;
       vadRef.current.floor = 0.01;
+      // Say so now rather than on the next 4 s poll: until the server knows, the
+      // desktop app's own mic may take this same sentence and answer it twice (#227).
+      pollRef.current?.();
       if (phaseRef.current === 'idle') resume();
     } catch (e) {
       orbBeat('errorAt');
@@ -1878,8 +1929,30 @@ export function UltronPage() {
           <a className="jv-credit" href={`https://${REPO}`} target="_blank" rel="noopener noreferrer">
             Open Ultron · {REPO}
           </a>
+          {brain && (
+            <div className="jv-deps" aria-label="Connections" title={healthTitle(brain)}>
+              <span className={brain.ok ? 'ok' : 'bad'}>Brain: {brainName(brain)}</span>
+              <span className={brain.omniroute.status === 'down' ? 'off' : 'ok'}>OmniRoute: {brain.omniroute.text}</span>
+              <span className={brain.mode === 'none' ? 'bad' : 'ok'}>Mode: {modeName(brain.mode)}</span>
+              <span className={brain.mic.status === 'problem' ? 'bad' : brain.mic.status === 'unknown' ? 'off' : 'ok'}>Mic: {micName(brain.mic.status)}</span>
+            </div>
+          )}
         </div>
         <div className="jv-top-right">
+          {brain && brain.mode !== 'none' && (
+            <span
+              className={`jv-mode jv-mode-${brain.mode}`}
+              title={
+                brain.mode === 'local'
+                  ? `Local only: answers come from ${brain.local_model ?? 'Ollama'} on this PC right now. A vision question still posts its picture to the cloud when a vision key is set.`
+                  : brain.mode === 'cloud'
+                    ? `Cloud only: prompts go to ${brain.provider ?? 'your provider'}; there is no local model to fall back on.`
+                    : `Hybrid: ${brain.provider ?? 'cloud'} answers first; ${brain.local_model ?? 'the local model'} answers when it is unreachable.`
+              }
+            >
+              {brain.mode === 'local' ? 'Local' : brain.mode === 'cloud' ? 'Cloud' : 'Hybrid'}
+            </span>
+          )}
           <div className="jv-clock" aria-label="Current time">
             <span>{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
             <small>{now.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</small>
@@ -1934,6 +2007,9 @@ export function UltronPage() {
                 {l.text || <span className="jv-dots" aria-label="thinking">···</span>}
               </p>
             ))}
+            {errorReport && (
+              <ErrorReportPanel report={errorReport} onDismiss={() => setErrorReport(null)} />
+            )}
           </div>
           </div>
         </aside>
@@ -2019,6 +2095,10 @@ export function UltronPage() {
             </div>
           )}
           <dl>
+            <dt>Mode</dt>
+            <dd title={brain ? brain.provider ?? undefined : undefined}>
+              {!brain ? 'checking…' : brain.mode === 'local' ? 'Local only' : brain.mode === 'cloud' ? `Cloud · ${brain.provider ?? 'provider'}` : brain.mode === 'hybrid' ? `Hybrid · local ${brain.local_model ?? 'fallback'}` : 'No brain reachable'}
+            </dd>
             <dt>Model</dt>
             <dd title={stats?.model}>{stats?.model ? stats.model.split('/').pop() : settings.model === 'ultron-free' ? 'Cloud · auto-fallback' : 'Local only'}</dd>
             {stats?.gpu && <><dt>Graphics</dt><dd>{stats.gpu.name}</dd></>}
@@ -2577,6 +2657,39 @@ export function UltronPage() {
 }
 
 /** A labelled glowing bar; `spark` draws a history line in it, `mini` is the folded chip. */
+/** What the brain is, said the way the user configured it: a model name when the PC
+ * answers, the provider when the cloud does, and nothing at all when neither does. */
+function brainName(h: { mode: string; provider: string | null; local_model: string | null }): string {
+  if (h.mode === 'none') return 'none';
+  const local = h.local_model ?? 'local model';
+  return h.mode === 'local' ? local : h.mode === 'hybrid' ? `${h.provider ?? 'Cloud'} + ${local}` : (h.provider ?? 'Cloud');
+}
+
+/** The chip and the status line share these two words for the mode. */
+function modeName(mode: string): string {
+  return mode === 'local' ? 'local only' : mode === 'none' ? 'no brain' : mode;
+}
+
+function micName(status: string): string {
+  return status === 'ok' ? 'ok' : status === 'problem' ? 'problem' : 'not reporting';
+}
+
+/** The long version of the status line, for the tooltip: what to do about each part. */
+function healthTitle(h: { mode: string; omniroute: { status: string }; ollama: { status: string }; mic: { status: string } }): string {
+  const parts = [
+    h.mode === 'local'
+      ? 'Local only: answers come from this PC right now.'
+      : h.mode === 'none'
+        ? 'No brain: start Ollama with a model pulled, or add a free AI key.'
+        : `Mode: ${modeName(h.mode)}.`,
+  ];
+  if (h.ollama.status === 'down') parts.push('Ollama is not running: the offline model cannot answer.');
+  if (h.ollama.status === 'empty') parts.push('Ollama is running but has no models: run ollama pull.');
+  if (h.omniroute.status === 'down') parts.push('OmniRoute is not answering: the cloud cannot answer through it.');
+  if (h.mic.status === 'problem') parts.push('The microphone reported a problem: see desktop.log.');
+  return parts.join(' ');
+}
+
 /** "45s", "12m 5s", "3h 20m" for the Uptime row. */
 function uptime(s: number): string {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
@@ -2634,6 +2747,11 @@ const CSS = `
   background-size:56px 56px;mask-image:radial-gradient(ellipse at center,#000 25%,transparent 75%)}
 .jv-credit{display:block;margin-top:6px;font:11px/1 "Cascadia Mono",Consolas,monospace;letter-spacing:.08em;color:var(--muted);text-decoration:none;opacity:.8}
 .jv-credit:hover{color:var(--acc);opacity:1}
+.jv-deps{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font:11px/1.5 "Cascadia Mono",Consolas,monospace;color:var(--muted)}
+.jv-deps span{white-space:nowrap}
+.jv-deps .ok{color:var(--acc)}
+.jv-deps .off{color:var(--muted);opacity:.8}
+.jv-deps .bad{color:#ff6b5e}
 .jv-support{width:min(860px,calc(100% - 32px));max-height:calc(100% - 32px);overflow-y:auto;gap:10px;padding:18px 24px;color:var(--text);text-align:center}
 .jv-support-top{display:flex;justify-content:space-between;align-items:center;text-align:left}.jv-support-top small{letter-spacing:.18em;color:var(--acc);font:600 11px "Cascadia Mono",Consolas,monospace}
 
@@ -2666,6 +2784,13 @@ const CSS = `
 .jv-clock{display:flex;flex-direction:column;align-items:flex-end;margin-right:8px;font-family:"Cascadia Mono",Consolas,monospace}
 .jv-clock span{font-size:22px;letter-spacing:.06em}
 .jv-clock small{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.15em}
+/* Blue keeps "this PC answers" distinct from the accent red used for actions;
+   green is a reachable cloud, amber is both (cloud first, local behind it). */
+.jv-mode{--mode:#7aa2ff;padding:6px 10px;border:1px solid color-mix(in srgb,var(--mode) 55%,transparent);
+  border-radius:999px;background:color-mix(in srgb,var(--mode) 12%,transparent);color:var(--mode);
+  font:600 11px/1 "Cascadia Mono",Consolas,monospace;letter-spacing:.18em;text-transform:uppercase;white-space:nowrap}
+.jv-mode-hybrid{--mode:#f0b429}
+.jv-mode-cloud{--mode:#4ade80}
 .jv-icon{display:grid;place-items:center;width:44px;height:44px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--text);cursor:pointer;transition:background .2s,border-color .2s}
 .jv-icon:hover:not(:disabled){background:color-mix(in srgb,var(--acc) 14%,transparent);border-color:var(--acc)}
 .jv-icon:disabled{opacity:.4;cursor:default}
@@ -2899,6 +3024,10 @@ const CSS = `
 .jv-voice-actions{display:flex;gap:10px}
 .jv-voice-wait{margin:0;color:var(--muted);font-size:14px;line-height:1.45}
 .jv-voice-status{min-height:1.5em;color:var(--text)!important}
+/* The error panel is written against the app's theme tokens, which follow the OS
+   theme; on the always-dark HUD that is black text on black in light mode. Inside
+   .jv it reads the page's own colours instead. */
+.jv .jv-error{--color-text:var(--text);--color-text-secondary:var(--muted);--color-bg-tertiary:rgba(0,0,0,.45);--color-border:var(--line)}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 @keyframes jv-rot{to{transform:rotate(360deg)}}
 @keyframes jv-blink{50%{opacity:.35}}

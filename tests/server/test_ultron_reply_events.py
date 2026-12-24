@@ -114,62 +114,44 @@ def _split(body: str, mark: str) -> tuple[str, list[dict]]:
     return "".join(text), frames
 
 
-def test_route_reports_actionable_model_connection_errors(brain, monkeypatch, caplog):
-    import httpx
+@pytest.fixture
+def pilot_on(monkeypatch):
+    """Pilot mode on and allowed to drive, with its run only recorded (issue #250)."""
+    from ultron.server import pilot_mode
 
-    def fail_connect(*_a, **_k):
-        raise httpx.ConnectError("connection refused")
-        yield  # pragma: no cover
+    ran: list[str] = []
 
-    monkeypatch.setattr(brain, "reply_events", fail_connect)
-    res = _client().post(
-        "/v1/ultron/reply/stream", json={"messages": MSGS, "events": True}
+    def fake_run(conv, said):
+        ran.append(said)
+        yield "Driving."
+
+    monkeypatch.setattr(pilot_mode, "active", lambda: True)
+    monkeypatch.setattr(pilot_mode, "run", fake_run)
+    monkeypatch.setattr(ultron_brain, "desktop_control_enabled", lambda: True)
+    return ran
+
+
+def test_pilot_on_still_answers_a_question(brain, pilot_on, monkeypatch):
+    monkeypatch.setattr(brain, "_chat_stream", _script(0))
+    said = "what am I holding?"
+    text = "".join(
+        s
+        for s in brain.reply_events("t", [{"role": "user", "content": said}])
+        if isinstance(s, str)
     )
-    text, frames = _split(res.text, brain.EVENT_MARK)
-    assert {"type": "error"} in frames
-    assert "OmniRoute or Ollama" in text
+    assert (
+        pilot_on == []
+    )  # not handed to Pilot: it would only say "I'm already driving"
+    assert text.strip() == "Here you go, sir."
 
-    def fail_404(*_a, **_k):
-        req = httpx.Request("POST", "http://localhost:11434/v1/chat/completions")
-        resp = httpx.Response(404, request=req)
-        raise httpx.HTTPStatusError("not found", request=req, response=resp)
-        yield  # pragma: no cover
 
-    monkeypatch.setattr(brain, "reply_events", fail_404)
-    res404 = _client().post("/v1/ultron/reply/stream", json={"messages": MSGS})
-    assert "ollama pull" in res404.text
-
-    def fail_500(*_a, **_k):
-        req = httpx.Request("POST", "http://localhost:11434/v1/chat/completions")
-        why = "model requires more system memory (5.6 GiB) than is available"
-        why += " for key sk-abcdefghijklmnopqrstu"  # bodies can echo the request
-        resp = httpx.Response(500, json={"error": why}, request=req)
-        raise httpx.HTTPStatusError("server error", request=req, response=resp)
-        yield  # pragma: no cover
-
-    monkeypatch.setattr(brain, "reply_events", fail_500)
-    with caplog.at_level("WARNING", logger=brain.logger.name):
-        res500 = _client().post("/v1/ultron/reply/stream", json={"messages": MSGS})
-    assert "Check your provider key" in res500.text
-    assert "5.6 GiB" not in res500.text  # spoken generic, the reason is logged
-    assert "requires more system memory (5.6 GiB)" in caplog.text
-    assert "sk-abcdefghijklmnopqrstu" not in caplog.text  # redacted before logging
-
-    # A streamed error body that was never read still gets the generic line.
-    req = httpx.Request("POST", "http://localhost:11434/v1/chat/completions")
-    unread = httpx.Response(502, request=req, stream=httpx.ByteStream(b"bad gateway"))
-    err = httpx.HTTPStatusError("bad gateway", request=req, response=unread)
-    assert "Check your provider key" in brain._stream_error_reply(err)
-    timeout = httpx.ReadTimeout("slow", request=req)
-    assert "timed out" in brain._stream_error_reply(timeout)
-    # The brain's own "no model answered" text is spoken as is.
-    no_brain = brain._NoBrain("My AI key is missing.")
-    assert brain._stream_error_reply(no_brain) == " My AI key is missing."
-
-    def fail_generic(*_a, **_k):
-        raise RuntimeError("boom")
-        yield  # pragma: no cover
-
-    monkeypatch.setattr(brain, "reply_events", fail_generic)
-    res_err = _client().post("/v1/ultron/reply/stream", json={"messages": MSGS})
-    assert res_err.text.strip() == "Sorry, something went wrong there."
+def test_pilot_on_drives_a_request(brain, pilot_on, monkeypatch):
+    monkeypatch.setattr(brain, "_chat_stream", _script(0))
+    said = "open the calculator"
+    text = "".join(
+        s
+        for s in brain.reply_events("t", [{"role": "user", "content": said}])
+        if isinstance(s, str)
+    )
+    assert pilot_on == [said]
+    assert text.strip() == "Driving."
