@@ -212,7 +212,8 @@ def _plain(screen: str) -> str:
 
 def _stream(messages: list[dict[str, Any]]):  # -> Iterator[str]
     """Streamed text from Pilot's model, else the brain's (no tools: the commands are
-    the tools)."""
+    the tools). If every cloud model fails, use the local Ollama model, as normal chat
+    does."""
     import httpx
 
     from ultron.server import ultron_brain as b
@@ -240,10 +241,39 @@ def _stream(messages: list[dict[str, Any]]):  # -> Iterator[str]
         except (httpx.HTTPError, TimeoutError) as exc:
             if began:  # never repeat a line it already wrote
                 raise
-            if last:  # worded for the user (no key, limit, unreachable), key-free
+            if not last:
+                _SLOW["until"] = time.time() + SLOW_S
+                logger.warning("Pilot model %s failed; using the brain's", req["model"])
+                continue
+            # Every cloud model failed before any text: the local Ollama model can
+            # still answer, as it does for normal chat. Only if that fails too does
+            # the user hear why (key-free words, nothing of the raw error).
+            logger.warning(
+                "Pilot cloud failed (%s); using local %s", exc, b.LOCAL_MODEL
+            )
+            _status(f"Using local {b.LOCAL_MODEL} (cloud failed)")
+            try:
+                for piece in b._local_stream(messages):
+                    yield piece
+                return
+            except b._NoLocalModel:
+                if url == f"{b.OMNIROUTE}/v1/chat/completions" and isinstance(
+                    exc, b._UNREACHABLE
+                ):
+                    # OmniRoute itself was unreachable (an offline setup), so the
+                    # un-pulled model is the thing to fix and _check_local's words fit.
+                    raise
+                # A provider answered and rejected us (401, 429, ...): that reason is
+                # what the user needs, not "ollama pull".
+                logger.warning("Local %s isn't installed", b.LOCAL_MODEL)
                 raise b._NoBrain(b._why_no_brain(exc, headers)) from exc
-            _SLOW["until"] = time.time() + SLOW_S
-            logger.warning("Pilot model %s failed; using the brain's", req["model"])
+            except b._NoBrain:  # already worded for the user
+                raise
+            except (httpx.HTTPError, TimeoutError) as local_exc:
+                logger.warning(
+                    "Pilot local %s failed too (%s)", b.LOCAL_MODEL, local_exc
+                )
+                raise b._NoBrain(b._why_no_brain(exc, headers)) from exc
 
 
 def _post(  # noqa: ANN001
