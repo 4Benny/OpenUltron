@@ -126,6 +126,24 @@ def test_one_run_at_a_time_and_idle_switch_off(monkeypatch):
     assert not p.active() and not p.STATE["on"]
 
 
+def test_a_failed_overlay_does_not_hold_the_run_lock(monkeypatch):
+    """Issue #250: the cursor overlay failed to start before the try, the run lock
+    stayed held with no run behind it, and every later request was answered
+    "I'm already driving" with no Esc to press."""
+    calls, run_tool = _setup(monkeypatch, ['done "Finished."'])
+    fake_desktop_control(monkeypatch, types.SimpleNamespace(GLIDE=False, CURSOR={}))
+
+    def no_window_station():
+        raise RuntimeError("no window station")
+
+    monkeypatch.setattr(p, "_cursor_pos", no_window_station)
+    assert list(p.run("t", "do the thing", run_tool)) == ["Finished."]
+    assert not p._RUN.locked()
+
+    monkeypatch.setattr(p, "_stream", lambda msgs: iter(['done "Again."']))
+    assert list(p.run("t", "again", run_tool)) == ["Again."]
+
+
 def test_the_model_sees_names_not_numbers():
     shown = p._plain('{"elements": ["#14 Button Clear", "#3 Edit Search \\"x\\""]}')
     assert shown == '{"elements": ["Clear (Button)", "Search \\"x\\" (Edit)"]}'
@@ -208,3 +226,28 @@ def test_typed_text_may_run_over_several_lines():
 def test_a_quote_that_never_closes_types_nothing():
     lines = list(p._lines(['type "one\ntwo\n', "press enter"]))
     assert [p.parse(line) for line in lines] == [None]
+
+
+def test_says_why_the_brain_failed(monkeypatch):
+    from ultron.server import ultron_brain
+
+    _, run_tool = _setup(monkeypatch, [])
+
+    def no_brain(msgs):
+        raise ultron_brain._NoBrain("My AI key is missing.")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(p, "_stream", no_brain)
+    assert list(p.run("t", "add 12 and 30 on the calculator", run_tool)) == [
+        "My AI key is missing."
+    ]
+
+    def broken(msgs):
+        raise RuntimeError("boom")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(p, "_stream", broken)
+    said = list(p.run("t", "add 12 and 30 on the calculator", run_tool))
+    assert said == [
+        "Pilot mode hit a problem talking to my brain. Try again in a moment."
+    ]

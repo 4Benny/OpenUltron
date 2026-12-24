@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import time
+from types import SimpleNamespace
+
 import pytest
 
 from ultron import first_run, launcher
@@ -9,8 +12,16 @@ from ultron import first_run, launcher
 
 @pytest.fixture(autouse=True)
 def quiet(monkeypatch):
+    # launcher gets a clock of its own. Patching the stdlib `time` module would
+    # reach every thread in the session, and this suite starts daemons that
+    # outlive a test: a 15 s wait of the assistant-tools scheduler then lands in a
+    # fake clock and moves a test's `now` by 15 s behind its back.
     monkeypatch.setattr(launcher, "say", lambda text="": None)
-    monkeypatch.setattr(launcher.time, "sleep", lambda s: None)
+    monkeypatch.setattr(
+        launcher,
+        "time",
+        SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=lambda s: None),
+    )
 
 
 def texts(checks):
@@ -87,12 +98,10 @@ def test_no_ollama_is_reported(ollama):
     assert not check.ok and "No Ollama at http://localhost:11434" in check.text
 
 
-def test_ollamas_own_host_form_in_windows_is_flagged(ollama, monkeypatch):
+def test_ollamas_own_host_form_in_windows_is_fine(ollama, monkeypatch):
     monkeypatch.setenv("OLLAMA_HOST", "0.0.0.0")
     ollama["http://localhost:11434"] = ["qwen3.5:2b"]
-    first = launcher.check_local({})[0]
-    assert not first.ok and "'0.0.0.0'" in first.text
-    assert "http://localhost:11434" in first.fix
+    assert launcher.check_local({})[0].ok
 
 
 class Proc:
@@ -195,6 +204,9 @@ class FakeProcess:
         self.child_processes = list(children)
         self.terminated = False
 
+    def cmdline(self):
+        return self.info["cmdline"]
+
     def create_time(self):
         return self.started
 
@@ -215,11 +227,56 @@ def test_desktop_processes_are_only_ultrons_app_and_not_this_launcher(monkeypatc
     this_launcher = FakeProcess(launcher.os.getpid(), ["x", "ultron.ultron_desktop"])
     other_app = FakeProcess(12, ["notepad.exe"])
     no_cmdline = FakeProcess(13, None)
-    unreadable_cmdline = FakeProcess(14, [None])  # " ".join raises TypeError
     monkeypatch.setattr(
         psutil,
         "process_iter",
-        lambda attrs: [tray, this_launcher, other_app, no_cmdline, unreadable_cmdline],
+        lambda *attrs: [tray, this_launcher, other_app, no_cmdline],
+    )
+    assert launcher.desktop_processes() == [tray]
+
+
+def test_desktop_processes_reads_the_command_line_itself(monkeypatch):
+    """process_iter() must not be asked for the command line.
+
+    It reads the attributes while it yields, so a process Windows will not
+    describe raised out of the ``for`` line, where nothing caught it. That is
+    the WinError 299 crash this fixes, and it stays fixed only if the read
+    happens here, inside the try.
+    """
+    import psutil
+
+    asked = []
+    tray = FakeProcess(31, ["pythonw", "-m", "ultron.ultron_desktop"])
+
+    def fake_process_iter(*attrs, **kwargs):
+        asked.append((attrs, kwargs))
+        return [tray]
+
+    monkeypatch.setattr(psutil, "process_iter", fake_process_iter)
+    assert launcher.desktop_processes() == [tray]
+    assert asked == [((), {})]
+
+
+def test_desktop_processes_skips_a_process_whose_command_line_is_refused(
+    monkeypatch,
+):
+    """Windows refuses a protected process's command line: OSError [WinError 299]."""
+    import psutil
+
+    tray = FakeProcess(41, ["pythonw", "-m", "ultron.ultron_desktop", "--open"])
+
+    class Protected(FakeProcess):
+        def cmdline(self):
+            raise OSError(22, "The device does not recognize the command", None, 299)
+
+    class Denied(FakeProcess):
+        def cmdline(self):
+            raise psutil.AccessDenied(self.pid)
+
+    monkeypatch.setattr(
+        psutil,
+        "process_iter",
+        lambda *a, **kw: [Protected(42, []), Denied(43, []), tray],
     )
     assert launcher.desktop_processes() == [tray]
 
@@ -290,7 +347,10 @@ def test_server_up_is_false_when_nothing_listens(monkeypatch):
 
 @pytest.fixture
 def clock(monkeypatch):
-    """A fake time.time that moves on 1 s with each sleep."""
+    """A fake time.time that moves on with each sleep.
+
+    It replaces launcher's own clock object, set up by `quiet`, so nothing outside
+    this test can advance it."""
     now = {"s": 1000.0}
     monkeypatch.setattr(launcher.time, "time", lambda: now["s"])
     monkeypatch.setattr(launcher.time, "sleep", lambda s: now.update(s=now["s"] + s))
