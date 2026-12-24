@@ -188,6 +188,34 @@ def active() -> bool:
     return STATE["on"]
 
 
+# With Pilot on, every request went to Pilot, so a question ("what am I holding?")
+# came back as "I'm already driving. Press Esc twice to stop me first." (issue #250).
+# A list of order verbs always misses some ("fill", "add", "find"), so it is the other
+# way round: only a clearly interrogative shape is the brain's, and everything else —
+# "can/could/would/will you ..." included, since that is nearly always an order — is
+# Pilot's.
+_WAKE = re.compile(r"^\s*(?:hey|ok|okay|so|and)?[\s,]*(?:ultron)[\s,.:!]*", re.I)
+_WH = re.compile(
+    r"^\s*(?:what|what's|whats|who|who's|whose|where|when|why|how|which)\b", re.I
+)
+# Filler in front of the real words, stripped as often as it appears so that
+# "can you please open" comes down to "open". "do you mind" is here, not below:
+# it is a polite order, not a question.
+_POLITE = re.compile(r"^\s*(?:please|now|just|kindly|quickly|do you mind)\s+", re.I)
+# An inverted auxiliary, which no order starts with. "do" is not here on its own:
+# "do the next one" is an order, so only the full "do you" counts.
+_AUX = re.compile(r"^\s*(?:is|are|was|were|do you|does|did|am i|have you)\b", re.I)
+
+
+def is_a_request(text: str) -> bool:
+    """True for an order Pilot can carry out ("open Calculator", "can you click Save"),
+    False for a question ("what am I holding?", "are you there?")."""
+    body = _WAKE.sub("", text or "", count=1)
+    while m := _POLITE.match(body):
+        body = body[m.end() :]
+    return not (_WH.match(body) or _AUX.match(body))  # "where is Save", "is it open?"
+
+
 def _status(text: str) -> None:
     STATE.update(status=text[:60], at=time.time())
 

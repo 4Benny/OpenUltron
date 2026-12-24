@@ -3,6 +3,8 @@
 import sys
 import types
 
+import pytest
+
 from tests.desktop_fakes import fake_desktop_control
 from ultron.server import pilot_mode as p
 
@@ -14,6 +16,86 @@ def test_parse_commands():
     assert p.parse("press Ctrl + T") == ("press", {"keys": "ctrl+t"})
     assert p.parse("wait 9000") == ("wait", {"ms": 3000})
     assert p.parse("Sure! I'll click it") is None
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "open Calculator",
+        "Open Calculator and add 12 and 30",
+        "Ultron, open my browser",
+        "can you click Save",
+        "could you scroll down",
+        "please press enter",
+        "go to github.com",
+        "type hello",
+        "minimize this window",
+        "ultron scroll up",
+        "show me the receipts",  # not a question shape, so Pilot takes it
+    ],
+)
+def test_a_request_goes_to_pilot(said):
+    assert p.is_a_request(said) is True
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "can you please open Notepad",
+        "could you please click Save",
+        "can you now scroll down",
+        "can you fill in the form",
+        "could you add this to the cart",
+        "can you find the cheapest one",
+        "will you check the box",
+        "do the next one",
+    ],
+)
+def test_a_polite_order_is_not_a_question(said):
+    """Review of #252: all of these went to the brain instead of Pilot. A verb list
+    always misses some ("fill", "add", "find", "check"), and "can/could/will you" is
+    nearly always an order, so only a question shape may leave Pilot's hands."""
+    assert p.is_a_request(said) is True
+
+
+def test_polite_filler_is_stripped_however_much_of_it_there_is():
+    assert p.is_a_request("please just kindly open Notepad") is True
+
+
+def test_ultron_alone_wakes_it():
+    """The old project name is gone from _WAKE: "ultron" is the whole wake word."""
+    assert p._WAKE.sub("", "ultron what's on my screen?") == "what's on my screen?"
+    assert p._WAKE.sub("", "Hey Ultron, open Notepad") == "open Notepad"
+    assert p.is_a_request("ultron what's on my screen?") is False
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "what am I holding?",
+        "What can you see?",
+        "who are you",
+        "where is the Save button",
+        "how do I delete a row",
+        "why did that fail",
+        "how are you",
+        "Ultron, what's on my screen?",
+        "is the calculator open?",
+        "are you there",
+        "do you see me",
+        "did you hear that",
+        "was that you",
+        "ultron, are you there?",
+    ],
+)
+def test_a_question_is_not_a_request(said):
+    assert p.is_a_request(said) is False
+
+
+def test_a_request_is_told_apart_from_a_question_about_it():
+    """The word in front decides: an inverted auxiliary asks, an order does not."""
+    assert p.is_a_request("can you open the settings") is True
+    assert p.is_a_request("is the settings open") is False
 
 
 class _NoStop:  # never stops, never touches the real keyboard or mouse

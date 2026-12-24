@@ -2037,7 +2037,13 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
 
     from ultron.server import pilot_mode
 
-    if pilot_mode.active() and desktop_control_enabled():
+    # A question while Pilot is on ("what am I holding?") is the brain's: Pilot would
+    # refuse it with "I'm already driving" and never answer it (issue #250).
+    if (
+        pilot_mode.active()
+        and desktop_control_enabled()
+        and pilot_mode.is_a_request(last) is not False
+    ):
         yield from pilot_mode.run(conv, last)
         return
 
