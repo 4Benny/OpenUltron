@@ -1768,9 +1768,44 @@ def _adhd_on() -> bool:
         return False
 
 
+def _without_thinking(items):  # Iterator[str | dict] -> same
+    """Drop <think>...</think> reasoning that some models (Qwen3 behind a router) put
+    in the reply text, even when a tag is split across chunks: it is neither shown
+    nor spoken. Status dicts pass through."""
+    buf, inside = "", False
+    for item in items:
+        if not isinstance(item, str):
+            yield item
+            continue
+        buf += item
+        while True:
+            tag = "</think>" if inside else "<think>"
+            at = buf.find(tag)
+            if at >= 0:
+                if not inside and buf[:at]:
+                    yield buf[:at]
+                buf, inside = buf[at + len(tag) :], not inside
+                continue
+            # Hold back a tail that could be the start of the tag.
+            keep = next(
+                (
+                    k
+                    for k in range(min(len(tag) - 1, len(buf)), 0, -1)
+                    if tag.startswith(buf[-k:])
+                ),
+                0,
+            )
+            if not inside and len(buf) > keep:
+                yield buf[: len(buf) - keep]
+            buf = buf[len(buf) - keep :]
+            break
+    if buf and not inside:
+        yield buf
+
+
 def reply_stream(conv: str, messages: list[dict[str, Any]]):
     """Answer the conversation, yielding text as it is generated."""
-    for item in reply_events(conv, messages):
+    for item in _without_thinking(reply_events(conv, messages)):
         if isinstance(item, str):
             yield item
 
@@ -2216,7 +2251,7 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
                     yield event_frame({"type": "tool", "name": "look", "phase": "end"})
                 logger.info("Vision mode saw: %s", seen[:160])
                 messages = vision_mode.with_view(messages, seen)
-            for item in reply_events(req.conversation_id, messages):
+            for item in _without_thinking(reply_events(req.conversation_id, messages)):
                 if isinstance(item, str):
                     said += item
                     if re.search(r"[.!?।]\s*$", said):
