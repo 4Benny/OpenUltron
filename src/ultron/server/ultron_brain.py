@@ -1768,15 +1768,17 @@ def _adhd_on() -> bool:
         return False
 
 
-def _without_thinking(items):  # Iterator[str | dict] -> same
-    """Drop <think>...</think> reasoning that some models (Qwen3 behind a router) put
-    in the reply text, even when a tag is split across chunks: it is neither shown
-    nor spoken. Status dicts pass through."""
+def _without_thinking(gen):  # Generator[str, None, dict] -> same
+    """_chat_stream's text without the <think>...</think> reasoning some models (Qwen3
+    behind a router) put in it, even when a tag is split across chunks: it is
+    neither shown nor spoken. Returns the stream's final message."""
     buf, inside = "", False
-    for item in items:
-        if not isinstance(item, str):
-            yield item
-            continue
+    while True:
+        try:
+            item = next(gen)
+        except StopIteration as stop:
+            result = stop.value
+            break
         buf += item
         while True:
             tag = "</think>" if inside else "<think>"
@@ -1801,11 +1803,18 @@ def _without_thinking(items):  # Iterator[str | dict] -> same
             break
     if buf and not inside:
         yield buf
+    return result
+
+
+def _thought_out(text: str) -> str:
+    """The reply without its reasoning, also when only the closing tag came."""
+    text = re.sub(r"<think>.*?(?:</think>|$)", "", text, flags=re.S)
+    return text.split("</think>")[-1].lstrip()
 
 
 def reply_stream(conv: str, messages: list[dict[str, Any]]):
     """Answer the conversation, yielding text as it is generated."""
-    for item in _without_thinking(reply_events(conv, messages)):
+    for item in reply_events(conv, messages):
         if isinstance(item, str):
             yield item
 
@@ -1948,8 +1957,10 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
     for _ in range(
         12
     ):  # bounded tool rounds (the model often does one click per round)
-        gen = _chat_stream(
-            convo, own_browser, effort="low" if page_task and rounds == 0 else None
+        gen = _without_thinking(  # before the "<" hold-back below, or it eats the reply
+            _chat_stream(
+                convo, own_browser, effort="low" if page_task and rounds == 0 else None
+            )
         )
         buf, live, muted = "", False, False
         while True:
@@ -1989,7 +2000,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
                 live = True
                 yield (" " if shown else "") + buf.lstrip()
                 shown = True
-        content = msg.get("content") or ""
+        content = _thought_out(msg.get("content") or "")
         calls = (
             msg.get("tool_calls") or _text_tool_calls(content) or _bare_call(content)
         )
@@ -2251,7 +2262,7 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
                     yield event_frame({"type": "tool", "name": "look", "phase": "end"})
                 logger.info("Vision mode saw: %s", seen[:160])
                 messages = vision_mode.with_view(messages, seen)
-            for item in _without_thinking(reply_events(req.conversation_id, messages)):
+            for item in reply_events(req.conversation_id, messages):
                 if isinstance(item, str):
                     said += item
                     if re.search(r"[.!?।]\s*$", said):
