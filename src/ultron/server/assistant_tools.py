@@ -37,7 +37,7 @@ from urllib.parse import quote
 import httpx
 import tomllib
 
-from ultron import languages
+from ultron import first_run, languages
 from ultron.core.paths import get_config_dir
 from ultron.core.utils import open_path
 from ultron.server.ultron_safety import _lock, db, looks_secret
@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 # httpx logs every request URL at INFO; Telegram URLs contain the bot token.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
-LOCAL_URL = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+LOCAL_URL = first_run.ollama_url()  # "0.0.0.0" or "host:port" become a full URL
 VISION_MODEL = os.environ.get("ULTRON_VISION_MODEL", "qwen3.5:2b")
 # Loading the model takes ~17-50 s; kept loaded it answers in ~5 s. It holds
 # ~2.7 GB of the GPU's 4 GB while loaded. ponytail: "-1" (always loaded) by

@@ -312,7 +312,9 @@ async def _stream_google(
 
 
 def _ollama_host() -> str:
-    return os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+    from ultron import first_run
+
+    return first_run.ollama_url()  # "0.0.0.0" or "host:port" become a full URL
 
 
 def _int_env(name: str, default: int) -> int:
