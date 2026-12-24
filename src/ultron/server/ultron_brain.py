@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field
 
 from ultron import languages
 from ultron.engine.openai_compat_engines import normalize_openai_base_url
-from ultron.first_run import ollama_host
+from ultron.first_run import has_model, ollama_host, ollama_models
 from ultron.server.cloud_router import _int_env
 from ultron.server.ultron_safety import log_action, recent_actions, redact
 
@@ -797,6 +797,30 @@ class _NoLocalModel(_NoBrain):
     """Ollama is running, but LOCAL_MODEL was never pulled."""
 
 
+# Which ear answered last, and why it changed. A mode that quietly moves — a dead key,
+# a refused gateway, a local model that was pulled yesterday and is gone today — is the
+# single hardest thing to see from a bug report, so the switch is written once, when it
+# happens, rather than re-said on every reply.
+_ROUTE: dict[str, str] = {"mode": "", "why": ""}
+
+
+def _say_route(mode: str, why: str = "") -> None:
+    """Record which brain answered, and log it only when that answer changed.
+
+    "cloud" is the normal state, so it goes in at INFO; the others mean the user is
+    getting something other than what they set up, so they go in at WARNING, where the
+    console as well as desktop.log will show them.
+    """
+    if _ROUTE["mode"] == mode and _ROUTE["why"] == why:
+        return
+    _ROUTE.update(mode=mode, why=why)
+    text = f"Brain route: {mode}" + (f" — {why}" if why else "")
+    if mode == "cloud":
+        logger.info(text)
+    else:
+        logger.warning(text)
+
+
 def _check_local(r: httpx.Response) -> None:
     """raise_for_status, but a missing model (Ollama's 404) says how to get it."""
     try:
@@ -859,6 +883,7 @@ def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
     global _OMNIROUTE_DOWN_UNTIL
     url, headers, model = _endpoint(CLOUD_MODEL)
     if _skip_dead_omniroute(url, headers):
+        _say_route("local", "cloud refused a moment ago; not asking it again yet")
         return _local(messages)
     body: dict[str, Any] = {
         "model": model,
@@ -879,6 +904,7 @@ def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
             _OMNIROUTE_DOWN_UNTIL = 0.0
         data = r.json()
         _BRAIN.update(model=data.get("model", ""), ms=int((time.time() - t) * 1000))
+        _say_route("cloud")
         return data["choices"][0]["message"]
     except Exception as exc:
         if (
@@ -887,9 +913,7 @@ def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
             and isinstance(exc, _UNREACHABLE)
         ):
             _OMNIROUTE_DOWN_UNTIL = time.monotonic() + 30.0
-        logger.warning(
-            "Cloud brain failed (%s); using local %s without tools", exc, LOCAL_MODEL
-        )
+        _say_route("local", f"cloud failed ({exc}); {LOCAL_MODEL} without tools")
         return _local(messages)
 
 
@@ -983,6 +1007,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
     global _OMNIROUTE_DOWN_UNTIL
     url, headers, model_id = _endpoint(model)
     if _skip_dead_omniroute(url, headers):
+        _say_route("local", "cloud refused a moment ago; not asking it again yet")
         return (yield from _local_stream(messages))
     body = {
         "model": model_id,
@@ -1028,6 +1053,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
                 if chunk.get("model") == "keepalive":  # OmniRoute's wait-ping
                     continue
                 if not _BRAIN.get("t") or _BRAIN["t"] != t:  # first chunk
+                    _say_route("cloud")
                     _BRAIN.update(
                         t=t,
                         model=chunk.get("model", ""),
@@ -1059,7 +1085,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
         if content or calls:
             raise
         if model != CLOUD_MODEL:
-            logger.warning("Brain %s failed (%s); using %s", model, exc, CLOUD_MODEL)
+            _say_route("cloud", f"{model} failed ({exc}); asking {CLOUD_MODEL}")
             return (
                 yield from _chat_stream(
                     _unsigned(messages), own_browser, CLOUD_MODEL, effort
@@ -1072,15 +1098,13 @@ def _chat_stream(  # -> Generator[str, None, dict]
         ):
             _OMNIROUTE_DOWN_UNTIL = time.monotonic() + 30.0
         if not local_down:
-            logger.warning(
-                "Cloud brain stream failed (%s); using local %s without tools",
-                exc,
-                LOCAL_MODEL,
-            )
+            _say_route("local", f"cloud failed ({exc}); {LOCAL_MODEL} without tools")
             try:
                 return (yield from _local_stream(messages))
             except _NoLocalModel:
-                logger.warning("Local %s isn't installed", LOCAL_MODEL)
+                _say_route(
+                    "none", f"cloud failed ({exc}) and {LOCAL_MODEL} isn't pulled"
+                )
                 # OmniRoute isn't running (an offline setup): the missing model is
                 # the problem to fix. Otherwise the cloud's own error says more.
                 if url == f"{OMNIROUTE}/v1/chat/completions" and isinstance(
@@ -1088,7 +1112,9 @@ def _chat_stream(  # -> Generator[str, None, dict]
                 ):
                     raise
             except (httpx.ConnectError, httpx.ConnectTimeout, httpx.HTTPStatusError):
-                logger.warning("Local %s isn't available", LOCAL_MODEL)
+                _say_route(
+                    "none", f"cloud failed ({exc}) and local {LOCAL_MODEL} is down"
+                )
         # Nothing answered. OmniRoute (with a key or not) retries by itself.
         busy = isinstance(exc, (httpx.ReadError, httpx.RemoteProtocolError)) or (
             isinstance(exc, httpx.HTTPStatusError)
@@ -2816,6 +2842,170 @@ def machine_stats(sample: float | None = None) -> dict[str, Any]:
         except (OSError, IndexError, ValueError, subprocess.SubprocessError):
             pass
     return out
+
+
+def _omniroute_models() -> list[str] | None:
+    """The models the local OmniRoute gateway serves, or None when it does not answer.
+
+    Short timeout and no key: this is a status probe on a loopback port, and the HUD
+    asks for it on every stats refresh, so it must never be the thing that hangs.
+    """
+    try:
+        r = httpx.get(f"{OMNIROUTE}/models", timeout=httpx.Timeout(2.0, connect=0.6))
+        r.raise_for_status()
+        models = [m.get("id", "") for m in r.json()["data"]]
+    except (httpx.HTTPError, ValueError, AttributeError, TypeError, KeyError):
+        return None
+    # Serving no model is the same problem as serving nothing: calling that "cloud"
+    # would promise an answer that always has to fall back locally.
+    return models or None
+
+
+def route_state() -> dict[str, Any]:
+    """Probe the two routes once: a cloud that can answer, and an Ollama with models.
+
+    The mode and the health line are decided by the same two answers, so they ask the
+    same questions once rather than probing twice and risking two different verdicts in
+    one response. The OmniRoute probe is skipped when a provider key already answers
+    without it: nothing about a gateway the brain doesn't use changes anything.
+    """
+    direct = _uses_direct_cloud_router_for_brain()
+    return {
+        "direct": direct,
+        "routed": None if direct else _omniroute_models(),
+        "local": ollama_models(LOCAL_URL),
+    }
+
+
+def brain_mode(state: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Which brain answers now, in the three shapes the user can actually be in.
+
+    "local" is Ollama only: nothing is reachable in the cloud, so answers come from
+    this PC. Not "nothing leaves the PC": a vision question still posts its frame to
+    the cloud when a key for it is configured, whatever this says.
+
+    "hybrid" is a cloud that answers with the local model installed behind it — the
+    documented default. "cloud" is a cloud with no local model to fall back on, whether
+    it answers through OmniRoute or through the provider ULTRON_PROVIDER names: a
+    provider with the local model installed is hybrid too, because the brain falls
+    back to it. "none" means neither answered: a setup problem, not a mode.
+
+    The local model is only named when it is installed: naming one that isn't there
+    promises an answer that cannot come.
+    """
+    state = route_state() if state is None else state
+    local = state["local"]
+    has_local = local is not None and has_model(local, LOCAL_MODEL)
+    if state["direct"]:
+        return {
+            "mode": "hybrid" if has_local else "cloud",
+            "provider": _provider_name(),
+            "local_model": LOCAL_MODEL if has_local else None,
+        }
+    routed = state["routed"]
+    if routed is not None:
+        if has_local:
+            return {
+                "mode": "hybrid",
+                "provider": "OmniRoute",
+                "local_model": LOCAL_MODEL,
+            }
+        return {"mode": "cloud", "provider": "OmniRoute", "local_model": None}
+    if has_local:
+        return {"mode": "local", "provider": "Ollama", "local_model": LOCAL_MODEL}
+    return {"mode": "none", "provider": None, "local_model": None}
+
+
+def _provider_name() -> str:
+    """The provider ULTRON_PROVIDER names, spelled the way the user sees it."""
+    name = os.environ.get("ULTRON_PROVIDER", "").strip().lower()
+    return name.capitalize() if name in PROVIDERS else "custom provider"
+
+
+def _uses_direct_cloud_router_for_brain() -> bool:
+    """Whether the provider ULTRON_PROVIDER names can answer without OmniRoute.
+
+    Both halves are needed. A key is not a route: with no provider named the brain asks
+    OmniRoute, so a key only the vision models read — an NVIDIA one, say, added for
+    vision — makes no cloud brain exist, and reporting it as one would hide that the
+    answers come from the PC. The provider's own key is what the route needs, because
+    that is the key _endpoint sends.
+    """
+    name = os.environ.get("ULTRON_PROVIDER", "").strip().lower()
+    if name not in PROVIDERS:
+        return False
+    key_name = PROVIDERS[name][1]
+    from ultron.server.cloud_router import _load_keys
+
+    return bool(os.environ.get(key_name) or _load_keys().get(key_name))
+
+
+@ultron_router.get("/v1/ultron/brain")
+def ultron_brain_mode(request: Request) -> dict[str, Any]:
+    """Local, cloud or hybrid, plus what answers and what falls back. Read-only."""
+    _check(request)
+    return brain_mode()
+
+
+# What a dependency's status reads as in the HUD's one-line status bar. Written here
+# rather than in the page, because "empty" and "down" are only different if the words
+# that go with them are different too: one is a pull, the other is a start.
+_OLLAMA_TEXT = {"ok": "ok", "empty": "no models", "down": "not running"}
+_OMNIROUTE_TEXT = {
+    "ok": "ok",
+    "idle": "no models",
+    "down": "not answering",
+    "unused": "not used",
+}
+
+
+def dependency_health(request: Request) -> dict[str, Any]:
+    """Per-dependency status for the HUD's status bar: brain, OmniRoute, Ollama, mic.
+
+    This is the endpoint that has to be honest about three different failures that all
+    look like "Ultron isn't working": no brain at all, a cloud key that died (the PC is
+    answering instead), and a microphone the desktop app never reported. Each has its
+    own fix, so each is its own field rather than one boolean.
+    """
+    state = route_state()
+    mode = brain_mode(state)
+    if state["direct"]:
+        omniroute = {"status": "unused", "models": 0}
+    elif state["routed"] is None:
+        omniroute = {"status": "down", "models": 0}
+    else:
+        omniroute = {"status": "ok", "models": len(state["routed"])}
+    if state["local"] is None:
+        ollama = {"status": "down", "models": 0}
+    elif not state["local"]:
+        ollama = {"status": "empty", "models": 0}
+    else:
+        ollama = {"status": "ok", "models": len(state["local"])}
+    from ultron.server import sentinel_mode
+
+    presence = sentinel_mode.last_presence()
+    if presence["age"] >= 120:
+        mic = {"status": "unknown"}
+    elif presence["state"] == "error":
+        mic = {"status": "problem", "detail": "see desktop.log"}
+    else:
+        mic = {"status": "ok"}
+    return {
+        "ok": mode["mode"] != "none",
+        "mode": mode["mode"],
+        "provider": mode["provider"],
+        "local_model": mode["local_model"],
+        "omniroute": {**omniroute, "text": _OMNIROUTE_TEXT[omniroute["status"]]},
+        "ollama": {**ollama, "text": _OLLAMA_TEXT[ollama["status"]]},
+        "mic": mic,
+    }
+
+
+@ultron_router.get("/v1/ultron/health")
+def ultron_health(request: Request) -> dict[str, Any]:
+    """Per-dependency status: the brain, OmniRoute, Ollama and the microphone."""
+    _check(request)
+    return dependency_health(request)
 
 
 @ultron_router.get("/v1/ultron/stats")
