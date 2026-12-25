@@ -6,7 +6,7 @@ import { authHeaders, fetchUltronDiagnostics, synthesizeSpeech, transcribeAudio 
 import { cameraCommand, checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, LOOK_SAID, askedLook, lookCommand, onPhone, saveLink, shownLook, speakNative, stopNative, type Cam, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isHindi, replyIn } from '../lib/language';
-import { isBargeIn, isPastEcho } from '../lib/echo';
+import { isBargeIn, isPastEcho, shouldBargeIn, STOP_WORDS } from '../lib/echo';
 import { classifyRecognitionError, shouldFallbackOnEmptyEnd, shouldShowTranscriptLine } from '../lib/hudMic';
 import { afterReply, backoff, BANNER, isDown, type Refusal } from '../lib/refusal';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
@@ -25,7 +25,9 @@ import { PhoneSetup, type SetupStep } from '../components/PhoneSetup';
 import { answer, cloudNames, forgetPcKeys, gemmaState, pcKeys, routes as phoneRoutes, warmGemma, why } from '../lib/brain';
 import { hydrateVault } from '../lib/vault';
 import { parseCommand, runCommand } from '../lib/commands';
+import { routineCommand } from '../lib/routines';
 import { fly, pilotState } from '../lib/pilot';
+import { lessons, parseTask, runTask } from '../lib/teach';
 import { facts, HANDS_NOTE, memoryCommand, memoryNote } from '../lib/skills';
 import { PhoneVision } from '../components/PhoneVision';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
@@ -127,7 +129,6 @@ const NEW_CHAT = /^\W*(ultron\W+)?(start (a )?)?(new|fresh) (conversation|chat)\
 const FOLLOW_UP_MS = 30000; // wake word needed again after 30 s of quiet
 // Saying just one of these while Ultron talks stops it, with no reply.
 const LEARN_VOICE = /\b(learn|train on|record|set up|remember) my voice\b/i;
-const STOP_WORDS = /^\s*(ok(ay)?\s+)?((ultron|ultron)\s+)?(stop|wait|hold on|enough|shut up|quiet|ruko|bas|chup)\b[\s.!,]*(ultron|ultron|please)?[\s.!]*$/i;
 const THRESHOLDS = [0.035, 0.026, 0.018, 0.012, 0.008];
 
 type Ring = { buf: Float32Array; pos: number; rate: number; stop: () => void };
@@ -871,13 +872,11 @@ export function UltronPage() {
       netErrRef.current = 0;
       rapidEndRef.current = 0;
       setHeardLive(live);
-      // Barge-in: stop Ultron when you talk over it, not after your sentence ends:
-      // "stop"/"wait", or 3+ words that are mostly not its own (its voice, misheard,
-      // or the desktop app talking, used to cut it off mid-sentence).
+      // Barge-in: stop words cut it off while thinking or speaking; talking
+      // over it only counts while it is actually speaking. During "thinking"
+      // a late result of the user's own question must not abort the reply.
       const p = phaseRef.current;
-      if ((p === 'speaking' || p === 'thinking') && settingsRef.current.bargeIn) {
-        if (STOP_WORDS.test(live) || isBargeIn(live, spokenRef.current)) bargeRef.current();
-      }
+      if (shouldBargeIn(p, live, spokenRef.current, settingsRef.current.bargeIn)) bargeRef.current();
       window.clearTimeout(timer);
       timer = window.setTimeout(commit, settingsRef.current.pauseMs);
     };
@@ -1026,6 +1025,11 @@ export function UltronPage() {
     markSpoke(); // keep filtering echo of the cut-off reply
     abortRef.current?.abort();
     abortRef.current = null;
+    // Drop the empty "thinking" reply line if it never got any text (e.g. stopped
+    // while thinking): otherwise its "···" placeholder stays in the transcript.
+    setLog((l) =>
+      l.length && l[l.length - 1].role === 'ultron' && !l[l.length - 1].text ? l.slice(0, -1) : l,
+    );
     if (onPhone()) stopNative();
     else speechSynthesis.cancel();
     try {
@@ -1064,10 +1068,27 @@ export function UltronPage() {
         abortRef.current = null;
         return go('idle');
       }
-      const newLook = onPhone() ? lookCommand(text) : null;
+      // A task you taught comes first: its name may read like a command ("open YouTube and…").
+      const known = onPhone() ? await lessons() : [];
+      const task = onPhone() ? parseTask(text, known.map((l) => l.name)) : null;
+      if (task && (task.do === 'learn' || task.do === 'replay')) {
+        const state = await pilotState();
+        if (state !== 'ready') {
+          setPilotCard(state);
+          abortRef.current = null;
+          return go('idle');
+        }
+      }
+      const newLook = onPhone() && !task ? lookCommand(text) : null;
       if (newLook) setLook(newLook);
-      const command = onPhone() && !newLook ? parseCommand(text, isSynced()) : null;
-      const did = (newLook && LOOK_SAID[newLook]) || (onPhone() && !isSynced() && memoryCommand(text)) || (command && (await runCommand(command)));
+      const routine = onPhone() && !task && !newLook ? await routineCommand(text, () => runId === runIdRef.current) : null;
+      const command = onPhone() && !task && !newLook && !routine ? parseCommand(text, isSynced()) : null;
+      const did =
+        (task && (await runTask(task, known, abort.signal))) ||
+        (newLook && LOOK_SAID[newLook]) ||
+        routine ||
+        (onPhone() && !isSynced() && memoryCommand(text)) ||
+        (command && (await runCommand(command)));
       if (runId !== runIdRef.current) return;
       if (did) {
         say({ role: 'ultron', text: did });
@@ -1109,10 +1130,10 @@ export function UltronPage() {
         { role: 'assistant', content: `I am Ultron, ${s.callMe || 'sir'}, an Artificial Intelligence created by your creator.` },
       ];
       // Away from the PC the phone looks things up itself; linked, the PC's brain does.
-      const known = onPhone() && !isSynced() ? (visionRef.current ? '' : HANDS_NOTE) + memoryNote() + (await facts(text, abort.signal)) : '';
+      const looked = onPhone() && !isSynced() ? (visionRef.current ? '' : HANDS_NOTE) + memoryNote() + (await facts(text, abort.signal)) : '';
       if (runId !== runIdRef.current) return;
       const language = replyIn(text, s.lang);
-      const messages = [{ role: 'system', content: systemPrompt(s) + known + language }, ...persona, ...historyRef.current.slice(-HISTORY_LIMIT)];
+      const messages = [{ role: 'system', content: systemPrompt(s) + looked + language }, ...persona, ...historyRef.current.slice(-HISTORY_LIMIT)];
 
       // Sentences are voiced as soon as they complete, in order, so speech
       // starts long before the whole reply has been generated.
@@ -1291,7 +1312,7 @@ export function UltronPage() {
         setLocal(route.name === 'Gemma');
         try {
           // Gemma gets the short rules and no worked example: every word costs it time.
-          const asked = route.name === 'Gemma' ? [{ role: 'system', content: systemPrompt(s, true) + known + language }, ...historyRef.current.slice(-HISTORY_LIMIT)] : messages;
+          const asked = route.name === 'Gemma' ? [{ role: 'system', content: systemPrompt(s, true) + looked + language }, ...historyRef.current.slice(-HISTORY_LIMIT)] : messages;
           for await (const delta of answer(route, asked, image, abort.signal)) {
             if (runId !== runIdRef.current) return;
             feed(delta);
