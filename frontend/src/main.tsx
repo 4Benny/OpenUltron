@@ -14,14 +14,6 @@ import './index.css';
 
 installConsoleCapture();
 
-// After an update, an open window can ask for a page file that is gone: load the new version.
-// Once per 10 s, so a file that stays missing shows the error instead of reloading forever.
-window.addEventListener('vite:preloadError', () => {
-  if (Date.now() - Number(sessionStorage.getItem('ultron-reloaded')) < 10_000) return;
-  sessionStorage.setItem('ultron-reloaded', String(Date.now()));
-  window.location.reload();
-});
-
 function applyTheme() {
   try {
     const raw = localStorage.getItem('openjarvis-settings');
