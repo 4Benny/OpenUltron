@@ -33,7 +33,13 @@ from pydantic import BaseModel, Field
 
 from ultron import languages
 from ultron.engine.openai_compat_engines import normalize_openai_base_url
-from ultron.first_run import has_model, key_refused, ollama_host, ollama_models
+from ultron.first_run import (
+    SETUP_HINT,
+    has_model,
+    key_refused,
+    ollama_host,
+    ollama_models,
+)
 from ultron.server.cloud_router import _int_env
 from ultron.server.ultron_safety import log_action, recent_actions, redact
 
@@ -1020,7 +1026,7 @@ def _why_no_brain(exc: Exception, headers: dict[str, str]) -> str:
         problem = "may have no AI set up yet" if status else "isn't running"
         return (
             f"OmniRoute, which connects me to an AI, {problem}. To pick an AI with a "
-            "free key instead, close me and run Start Ultron.cmd --setup."
+            f"free key instead, close me and run {SETUP_HINT}."
         )
     why = ""
     if status:
@@ -2630,14 +2636,14 @@ def _explain_brain_error(exc: Exception) -> dict[str, Any]:
     if isinstance(exc, _NoBrain):
         cause = "no-brain"
         message = str(exc)
-        steps = ["Start Ultron.cmd --setup", "ultron doctor"]
+        steps = [SETUP_HINT, "ultron doctor"]
     elif status in (401, 403):
         cause = "auth"
         message = (
             "My AI provider didn't accept the key. Check it in cloud-keys.env "
             "and restart me."
         )
-        steps = ["Start Ultron.cmd --setup", "ultron doctor"]
+        steps = [SETUP_HINT, "ultron doctor"]
     elif status == 429:
         cause = "rate-limit"
         message = (
@@ -2651,7 +2657,7 @@ def _explain_brain_error(exc: Exception) -> dict[str, Any]:
             f"My AI provider doesn't have the model I'm set to use ({model}). "
             "Check ULTRON_BRAIN_MODEL and ULTRON_API_BASE in cloud-keys.env."
         )
-        steps = ["Start Ultron.cmd --setup", "ultron doctor"]
+        steps = [SETUP_HINT, "ultron doctor"]
     elif status >= 500:
         cause = "overloaded"
         message = (
