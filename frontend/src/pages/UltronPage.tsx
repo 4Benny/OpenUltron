@@ -9,8 +9,9 @@ import { isHindi, replyIn } from '../lib/language';
 import { isBargeIn, isPastEcho, shouldBargeIn, STOP_WORDS } from '../lib/echo';
 import { classifyRecognitionError, shouldFallbackOnEmptyEnd, shouldShowTranscriptLine } from '../lib/hudMic';
 import { afterReply, backoff, BANNER, isDown, type Refusal } from '../lib/refusal';
-import { checkNoAudio, checkOwnerPcm, ignoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
+import { checkNoAudio, checkOwnerPcm, ignoredNote, type Verdict } from '../lib/voiceCheck';
 import { monthStats } from '../lib/supportStats';
+import { finishedPauseMs, firstClause, oneAtATime, onlyEnglish, ringSlice, soundsFinished, sttLanguage, toWav16k, type Ring } from '../lib/utterance';
 import { shouldAutoStartMic, transcriptStandbyHint } from '../lib/handsFree';
 import { useSupporter } from '../lib/early';
 import { checkKey, saveKey } from '../lib/license';
@@ -22,13 +23,14 @@ import { PhoneSettings, pageBefore, WhatsNew, type SettingsPage } from '../compo
 import { UpdateSheet, useUpdate } from '../components/PhoneUpdate';
 import { LinkQr, PhoneScan } from '../components/PhoneLink';
 import { PhoneSetup, type SetupStep } from '../components/PhoneSetup';
-import { answer, cloudNames, forgetPcKeys, gemmaState, pcKeys, routes as phoneRoutes, warmGemma, why } from '../lib/brain';
+import { Tip } from '../components/Tip';
+import { answer, cloudNames, errorText, forgetPcKeys, gemmaState, pcKeys, routes as phoneRoutes, saveQr, warmGemma, why } from '../lib/brain';
 import { hydrateVault } from '../lib/vault';
 import { parseCommand, runCommand } from '../lib/commands';
 import { routineCommand } from '../lib/routines';
-import { fly, pilotState } from '../lib/pilot';
+import { fly, pilotState, whenPilotReady } from '../lib/pilot';
 import { lessons, parseTask, runTask } from '../lib/teach';
-import { facts, HANDS_NOTE, memoryCommand, memoryNote } from '../lib/skills';
+import { facts, HANDS_NOTE, HANDS_SAID, memoryCommand, memoryNote, recitesHands } from '../lib/skills';
 import { PhoneVision } from '../components/PhoneVision';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
 import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type BrainErrorDetail, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
@@ -44,7 +46,8 @@ import type { ErrorReportInput } from '../lib/errorReport';
  */
 
 const REPO = 'github.com/codeWithNitish01/OpenUltron';
-// Tips: UPI in India, USDT (ERC-20) everywhere else. The UPI QR only, not its ID (a phone number).
+// Tips: UPI in India, USDT (ERC-20) everywhere else. No link that opens a UPI app: PhonePe declines payments to a person that start from one.
+const UPI = 'openultron@ybl';
 const USDT = '0x0FCC9898c5b9a3AC2961a05bAcd983405F3Bc584';
 const CUPS = ['coffee', 'chai', 'tea', 'café', 'Kaffee', 'té', 'चाय']; // one cup, every language
 
@@ -122,7 +125,9 @@ const DEFAULTS: Settings = {
 const LOCAL_MODEL = 'qwen3.5:2b';
 const ONSET_MS = 120;
 const MAX_UTTERANCE_MS = 20000;
-const IDLE_RECORDER_RESET_MS = 12000;
+const DRAFT_MS = 300; // this quiet: start writing the sentence down
+const PRE_ROLL_S = 0.5; // audio kept from before the voice was noticed
+const RING_S = MAX_UTTERANCE_MS / 1000 + 2;
 const HISTORY_LIMIT = 12;
 const FRESH_KEY = 'ultron.freshFrom'; // history before this (unix s) isn't sent to the model
 const NEW_CHAT = /^\W*(ultron\W+)?(start (a )?)?(new|fresh) (conversation|chat)\W*$|^\W*(ultron\W+)?forget (this|our) (conversation|chat)\W*$/i;
@@ -131,7 +136,8 @@ const FOLLOW_UP_MS = 30000; // wake word needed again after 30 s of quiet
 const LEARN_VOICE = /\b(learn|train on|record|set up|remember) my voice\b/i;
 const THRESHOLDS = [0.035, 0.026, 0.018, 0.012, 0.008];
 
-type Ring = { buf: Float32Array; pos: number; rate: number; stop: () => void };
+/** A sentence being written down; `finished` once it reads like a whole one. */
+type Draft = { finished: boolean; heard: Promise<{ said: string; owner: Verdict }> };
 
 /** Ask the server whether samples [from, to) of the ring are the owner talking.
  * Raw 16-bit PCM, no encoding: the check takes ~0.3 s. Fails open. Short clips go
@@ -296,6 +302,7 @@ export function UltronPage() {
   const [local, setLocal] = useState(false); // Gemma, on this phone, is answering
   const closeSetup = () => (localStorage.setItem('ultron.setup', '1'), setSetup(null));
   // A thank-you note each time Ultron starts (a new window); one click closes it.
+  const [upiSaid, setUpiSaid] = useState('');
   const [support, setSupport] = useState(() => !onPhone() && !sessionStorage.getItem('ultron.support'));
   const closeSupport = () => (sessionStorage.setItem('ultron.support', '1'), setSupport(false));
   const [month, setMonth] = useState({ done: 0, days: 0 });
@@ -320,6 +327,7 @@ export function UltronPage() {
   const flyingRef = useRef(flying);
   flyingRef.current = flying;
   const [pilotCard, setPilotCard] = useState<'old' | 'off' | 'ready' | null>(null);
+  useEffect(() => (pilotCard === 'off' ? whenPilotReady(() => setPilotCard('ready')) : undefined), [pilotCard]);
   const tapPilot = () => (flyingRef.current ? setFlying(false) : void pilotState().then(setPilotCard));
   const togglePilot = () =>
     fetch(`${hub()}/v1/ultron/pilot?on=${!pilot}`, { method: 'POST', headers: authHeaders() })
@@ -380,7 +388,7 @@ export function UltronPage() {
   // Phone app: 'synced' = the PC answers (its brain, voice, history); else 'standalone'.
   const [link, setLinkState] = useState<'pc' | 'synced' | 'standalone'>(onPhone() ? 'standalone' : 'pc');
   const [phoneLink, setPhoneLink] = useState<PhoneLink>(loadLink);
-  const [pairing, setPairing] = useState<{ key: string; address: string | null } | null>(null);
+  const [pairing, setPairing] = useState<{ key: string; address: string | null; port: number; link: { state: 'ready' | 'allow' | 'taken' | 'manual'; url?: string } } | null>(null);
   // Sponsorware: a supporter key opens new features a few weeks before everyone gets them.
   const [supporter, setSupporter] = useSupporter();
   const [supKey, setSupKey] = useState('');
@@ -600,11 +608,12 @@ export function UltronPage() {
   const phoneEarsRef = useRef(false); // Android: mic on (the phone's own recognizer)
   const resumeRef = useRef<() => void>(() => {});
   const micAnalyserRef = useRef<AnalyserNode | null>(null);
-  const pcmRef = useRef<Ring | null>(null); // the last 20 s of mic audio, for the voice check
+  const pcmRef = useRef<Ring | null>(null); // the last seconds of mic audio
   const outAnalyserRef = useRef<AnalyserNode | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const vadRef = useRef({ floor: 0.01, aboveSince: 0, belowSince: 0, speech: false, speechStart: 0, recStart: 0 });
+  const earsOnRef = useRef(false); // the local ears are waiting for a sentence
+  const draftRef = useRef<Draft | null>(null); // the sentence so far, written down during the pause
+  const draftsRef = useRef(oneAtATime()); // a dropped draft still runs to its end on the server
+  const vadRef = useRef({ floor: 0.01, aboveSince: 0, belowSince: 0, speech: false, speechStart: 0, speechFrom: 0 });
 
   const abortRef = useRef<AbortController | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
@@ -712,43 +721,43 @@ export function UltronPage() {
   const say = useCallback((line: Line) => setLog((l) => [...l.slice(-60), line]), []);
 
   // ---------------------------------------------------------------- recording
-  const startRecorder = useCallback(() => {
-    const stream = streamRef.current;
-    if (!stream) return;
-    if (typeof MediaRecorder === 'undefined') {
-      orbBeat('errorAt');
-      say({ role: 'system', text: 'Microphone unavailable: browser audio recording is unsupported.' });
-      go('idle');
-      return;
-    }
-    try {
-      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
-      const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-      chunksRef.current = [];
-      rec.ondataavailable = (e) => e.data.size && chunksRef.current.push(e.data);
-      rec.start();
-      recorderRef.current = rec;
-      Object.assign(vadRef.current, { speech: false, aboveSince: 0, belowSince: 0, recStart: performance.now() });
-    } catch (e) {
-      orbBeat('errorAt');
-      say({ role: 'system', text: `Microphone unavailable: ${(e as Error).message}` });
-      go('idle');
-    }
-  }, [go, orbBeat, say]);
+  /** The local ears (Whisper): the loop below watches the mic level for a sentence. */
+  const startEars = useCallback(() => {
+    if (!streamRef.current) return;
+    earsOnRef.current = true;
+    draftRef.current = null;
+    Object.assign(vadRef.current, { speech: false, aboveSince: 0, belowSince: 0 });
+  }, []);
 
-  const stopRecorder = useCallback(
-    () =>
-      new Promise<Blob | null>((resolve) => {
-        recogRef.current?.abort();
-        recogRef.current = null;
-        const rec = recorderRef.current;
-        recorderRef.current = null;
-        if (!rec || rec.state === 'inactive') return resolve(null);
-        rec.onstop = () => resolve(new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' }));
-        rec.stop();
+  /** Both kinds of ears off. */
+  const stopEars = useCallback(() => {
+    recogRef.current?.abort();
+    recogRef.current = null;
+    earsOnRef.current = false;
+    draftRef.current = null;
+  }, []);
+
+  /** Write down what was said since the sentence began, and check whose voice it is. */
+  const transcribe = useCallback((): Draft | null => {
+    const ring = pcmRef.current;
+    if (!ring) return null;
+    const { speechFrom } = vadRef.current;
+    const clip = ringSlice(ring, speechFrom);
+    const lang = sttLanguage(settingsRef.current.lang, onlyEnglish());
+    const draft: Draft = {
+      finished: false,
+      // Only the owner's voice gets answered here too (a no-op until a voice is learned).
+      heard: Promise.all([
+        draftsRef.current.run(() => transcribeAudio(toWav16k(clip, ring.rate), 'utterance.wav', lang)),
+        isOwnerVoice(ring, speechFrom, ring.pos),
+      ]).then(([{ text }, owner]) => {
+        draft.finished = soundsFinished(text || '');
+        return { said: (text || '').trim(), owner };
       }),
-    [],
-  );
+    };
+    draft.heard.catch(() => undefined); // reported by finishUtterance, if it is used at all
+    return draft;
+  }, []);
 
   /**
    * True when *heard* is most likely Ultron's own voice coming back through
@@ -920,7 +929,7 @@ export function UltronPage() {
         }
       }
       if (failed) {
-        if (phaseRef.current === 'listening') startRecorder();
+        if (phaseRef.current === 'listening') startEars();
         return;
       }
       // Browsers end even "continuous" sessions now and then: restart right
@@ -940,7 +949,7 @@ export function UltronPage() {
     }
     recogRef.current = r;
     return true;
-  }, [isEcho, stripEcho, startRecorder]);
+  }, [isEcho, stripEcho, startEars]);
   const startRecognitionRef = useRef(startRecognition);
   startRecognitionRef.current = startRecognition;
 
@@ -971,8 +980,8 @@ export function UltronPage() {
     }
     if (!streamRef.current) return go('idle');
     go('listening');
-    if (settingsRef.current.ears === 'whisper' || !startRecognition()) startRecorder();
-  }, [go, startRecognition, startRecorder]);
+    if (settingsRef.current.ears === 'whisper' || !startRecognition()) startEars();
+  }, [go, startRecognition, startEars]);
   resumeRef.current = resume;
 
   // ----------------------------------------------------------------- speaking
@@ -1211,6 +1220,7 @@ export function UltronPage() {
       const feed = (delta: string) => {
         full += delta;
         pending += delta;
+        if (onPhone() && recitesHands(full)) full = pending = HANDS_SAID; // before askedLook: the note names both looks
         const to = onPhone() ? askedLook(full) : null; // the AI understood a wish for another look
         if (to) {
           setLook(to);
@@ -1224,6 +1234,11 @@ export function UltronPage() {
         while ((m = pending.match(/^([\s\S]*?[.!?…।])(\s+)/))) {
           speak(m[1]);
           pending = pending.slice(m[0].length);
+        }
+        const clause = pending.length === full.length ? firstClause(pending) : ''; // nothing said yet
+        if (clause) {
+          speak(clause);
+          pending = pending.slice(clause.length);
         }
       };
       // The brain adds live data, Gmail, PC control, memory and reminders,
@@ -1455,24 +1470,24 @@ export function UltronPage() {
 
   const finishUtterance = useCallback(async () => {
     go('thinking');
-    const blob = await stopRecorder();
-    console.info('[ultron] utterance recorded:', blob?.size ?? 0, 'bytes');
-    if (!blob || blob.size < 2000) return resume();
+    const draft = draftRef.current ?? transcribe();
+    stopEars();
+    if (!draft) return resume();
     try {
-      // Only the owner's voice gets answered here too (a no-op until a voice is learned).
-      const [{ text }, owner] = await Promise.all([transcribeAudio(blob, 'utterance.webm'), isOwnerBlob(blob)]);
-      const said = (text || '').trim();
+      const { said, owner } = await draft.heard;
+      if (phaseRef.current !== 'thinking') return; // stopped meanwhile
       if (said && !owner.owner && !STOP_WORDS.test(said)) {
         say({ role: 'system', text: ignoredNote(said, owner) });
         return resume();
       }
-      await handleHeard(text || '');
+      go('listening'); // nothing to interrupt: this is the question itself
+      await handleHeard(said);
     } catch (e) {
       orbBeat('errorAt');
       say({ role: 'system', text: `Didn't catch that: ${(e as Error).message}` });
       resume();
     }
-  }, [go, handleHeard, orbBeat, resume, say, stopRecorder]);
+  }, [go, handleHeard, orbBeat, resume, say, stopEars, transcribe]);
 
   // ---------------------------------------------------------------- session
   const startMic = useCallback(async () => {
@@ -1501,14 +1516,14 @@ export function UltronPage() {
       mic.fftSize = 1024;
       const src = ctx.createMediaStreamSource(stream);
       src.connect(mic);
-      // Keep the last 20 s of raw mic audio, so the voice check gets exactly the
-      // sentence the browser ears heard. ponytail: ScriptProcessor is deprecated but
+      // Keep the last seconds of raw mic audio: the local ears cut the sentence out of
+      // it, and the voice check gets exactly what the browser ears heard. ponytail: ScriptProcessor is deprecated but
       // needs no extra worklet file; AudioWorklet if browsers ever drop it.
       const tap = ctx.createScriptProcessor(4096, 1, 1);
       const mute = ctx.createGain();
       mute.gain.value = 0;
       const ring: Ring = {
-        buf: new Float32Array(ctx.sampleRate * 20),
+        buf: new Float32Array(ctx.sampleRate * RING_S),
         pos: 0,
         rate: ctx.sampleRate,
         stop: () => (src.disconnect(), tap.disconnect()),
@@ -1539,14 +1554,14 @@ export function UltronPage() {
   }, [orbBeat, resume, say]);
 
   const stopMic = useCallback(() => {
-    void stopRecorder();
+    stopEars();
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     pcmRef.current?.stop();
     pcmRef.current = null;
     micAnalyserRef.current = null;
     if (phaseRef.current === 'listening') go('idle');
-  }, [go, stopRecorder]);
+  }, [go, stopEars]);
 
   const shutdown = useCallback(() => {
     interrupt();
@@ -1573,7 +1588,7 @@ export function UltronPage() {
 
   const ask = (t: string) => {
     interrupt();
-    void stopRecorder();
+    stopEars();
     void respond(t);
   };
   const sendTyped = (e: React.FormEvent) => {
@@ -1729,25 +1744,32 @@ export function UltronPage() {
       const p = phaseRef.current;
       const micLevel = rms(micAnalyserRef.current);
 
-      if (p === 'listening' && recorderRef.current) {
+      if (p === 'listening' && earsOnRef.current) {
         const v = vadRef.current;
         const thr = Math.max(THRESHOLDS[settingsRef.current.sensitivity - 1] ?? 0.018, v.floor * 3);
         if (!v.speech) v.floor = v.floor * 0.98 + Math.min(micLevel, 0.05) * 0.02;
         if (micLevel > thr) {
           v.belowSince = 0;
+          draftRef.current = null; // still talking: that wasn't the end
           if (!v.aboveSince) v.aboveSince = t;
           if (!v.speech && t - v.aboveSince > ONSET_MS) {
+            const ring = pcmRef.current;
             v.speech = true;
             v.speechStart = t;
+            v.speechFrom = ring ? Math.max(0, ring.pos - ring.rate * PRE_ROLL_S) : 0;
           }
         } else {
           v.aboveSince = 0;
           if (!v.belowSince) v.belowSince = t;
         }
-        if (v.speech && ((v.belowSince && t - v.belowSince > settingsRef.current.pauseMs) || t - v.speechStart > MAX_UTTERANCE_MS)) {
-          void finishUtterance();
-        } else if (!v.speech && t - v.recStart > IDLE_RECORDER_RESET_MS) {
-          void stopRecorder().then(() => phaseRef.current === 'listening' && startRecorder());
+        if (v.speech) {
+          // Write it down during the pause, not after it. A sentence that reads as
+          // finished is answered right then; "remind me to..." gets the full pause.
+          const { pauseMs } = settingsRef.current;
+          const quiet = v.belowSince ? t - v.belowSince : 0;
+          if (quiet > DRAFT_MS && !draftRef.current && !draftsRef.current.busy()) draftRef.current = transcribe();
+          const done = quiet > (draftRef.current?.finished ? finishedPauseMs(pauseMs) : pauseMs);
+          if (done || t - v.speechStart > MAX_UTTERANCE_MS) void finishUtterance();
         }
       }
 
@@ -1764,7 +1786,10 @@ export function UltronPage() {
         cancelAnimationFrame(raf);
         return setOrbRun((n) => n + 1);
       }
-      if (coveredRef.current || (onPhone() && t - lastT < 30)) return; // phones: 30 frames a second is plenty
+      // 30 frames a second is plenty on a phone, behind another window, and while thinking:
+      // a local model answers on the same graphics chip.
+      const calm = onPhone() || p === 'thinking' || !document.hasFocus();
+      if (coveredRef.current || (calm && t - lastT < 30)) return;
       const dpr = Math.min(window.devicePixelRatio || 1, onPhone() ? 1.6 : 2);
       const size = canvas.clientWidth;
       if (canvas.width !== Math.round(size * dpr)) {
@@ -1821,7 +1846,7 @@ export function UltronPage() {
       cancelAnimationFrame(raf);
       orb?.dispose();
     };
-  }, [finishUtterance, startRecorder, stopRecorder, settings.orb, orbRun]);
+  }, [finishUtterance, stopEars, transcribe, settings.orb, orbRun]);
 
   // ------------------------------------------------------------------- view
   const accent = ACCENTS[settings.accent].c;
@@ -1978,31 +2003,38 @@ export function UltronPage() {
             <span>{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
             <small>{now.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</small>
           </div>
-          <button
-            className={`jv-icon ${vision ? 'jv-icon-on' : ''}`}
-            onClick={() => setVision((v) => !v)}
-            aria-label={vision ? 'Exit vision mode' : 'Vision mode'}
-            aria-pressed={vision}
-            title="Vision mode: show Ultron anything through your webcam"
-          >
-            <Eye size={18} />
-          </button>
-          <button className="jv-icon" onClick={openActions} aria-label="Activity log" title="Everything Ultron did">
-            <History size={18} />
-          </button>
-          <button className="jv-icon" onClick={() => setShowSettings(true)} aria-label="Settings">
-            <Settings2 size={18} />
-          </button>
-          <button
-            className="jv-icon"
-            onClick={() => {
-              shutdown();
-              navigate('/');
-            }}
-            aria-label="Exit voice mode (Esc)"
-          >
-            <X size={18} />
-          </button>
+          <Tip text="Vision mode: show Ultron anything through your webcam" side="bottom">
+            <button
+              className={`jv-icon ${vision ? 'jv-icon-on' : ''}`}
+              onClick={() => setVision((v) => !v)}
+              aria-label={vision ? 'Exit vision mode' : 'Vision mode'}
+              aria-pressed={vision}
+            >
+              <Eye size={18} />
+            </button>
+          </Tip>
+          <Tip text="Activity log: every tool Ultron used, newest first, with secrets hidden" side="bottom">
+            <button className="jv-icon" onClick={openActions} aria-label="Activity log">
+              <History size={18} />
+            </button>
+          </Tip>
+          <Tip text="Settings: look, voice, language, privacy and which AI answers" side="bottom">
+            <button className="jv-icon" onClick={() => setShowSettings(true)} aria-label="Settings">
+              <Settings2 size={18} />
+            </button>
+          </Tip>
+          <Tip text="Exit voice mode (Esc)" side="left">
+            <button
+              className="jv-icon"
+              onClick={() => {
+                shutdown();
+                navigate('/');
+              }}
+              aria-label="Exit voice mode (Esc)"
+            >
+              <X size={18} />
+            </button>
+          </Tip>
         </div>
       </header>
 
@@ -2056,27 +2088,31 @@ export function UltronPage() {
           </div>
           <div className="jv-mode-pills">
             {!onPhone() && (
-              <button
-                className={`jv-vis-pill ${settings.autoListen ? 'jv-on' : ''}`}
-                onClick={() => toggleHandsFree(!settings.autoListen)}
-                aria-pressed={!!settings.autoListen}
-                title="Hands-free mode: start listening automatically without pressing Space."
-              >
-                <Mic size={16} aria-hidden /> {settings.autoListen ? 'Hands-free on' : 'Hands-free'}
-              </button>
+              <Tip text="Hands-free mode: start listening automatically without pressing Space.">
+                <button
+                  className={`jv-vis-pill ${settings.autoListen ? 'jv-on' : ''}`}
+                  onClick={() => toggleHandsFree(!settings.autoListen)}
+                  aria-pressed={!!settings.autoListen}
+                >
+                  <Mic size={16} aria-hidden /> {settings.autoListen ? 'Hands-free on' : 'Hands-free'}
+                </button>
+              </Tip>
             )}
-            <button className={`jv-vis-pill ${vision ? 'jv-on' : ''}`} onClick={() => setVision((v) => !v)} aria-pressed={vision}>
-              <Eye size={16} aria-hidden /> {vision ? 'Exit vision' : 'Vision mode'}
-            </button>
-            {!onPhone() && (
-              <button
-                className={`jv-vis-pill ${pilot ? 'jv-on' : ''}`}
-                onClick={togglePilot}
-                aria-pressed={!!pilot}
-                title="Pilot mode: tell Ultron what to do and it drives your mouse and keyboard. Esc twice stops it."
-              >
-                <Crosshair size={16} aria-hidden /> {pilot ? `Pilot · ${pilot.slice(0, 28)}` : 'Pilot mode'}
+            <Tip text="Vision mode: show Ultron anything through your webcam (one frame per question).">
+              <button className={`jv-vis-pill ${vision ? 'jv-on' : ''}`} onClick={() => setVision((v) => !v)} aria-pressed={vision}>
+                <Eye size={16} aria-hidden /> {vision ? 'Exit vision' : 'Vision mode'}
               </button>
+            </Tip>
+            {!onPhone() && (
+              <Tip text="Pilot mode: tell Ultron what to do and it drives your mouse and keyboard. Esc twice stops it.">
+                <button
+                  className={`jv-vis-pill ${pilot ? 'jv-on' : ''}`}
+                  onClick={togglePilot}
+                  aria-pressed={!!pilot}
+                >
+                  <Crosshair size={16} aria-hidden /> {pilot ? `Pilot · ${pilot.slice(0, 28)}` : 'Pilot mode'}
+                </button>
+              </Tip>
             )}
           </div>
           <p className="jv-live" aria-live="polite">{heardLive && `“${heardLive}”`}</p>
@@ -2238,12 +2274,16 @@ export function UltronPage() {
       </main>
 
       <form className="jv-bar" onSubmit={sendTyped}>
-        <button type="button" className={`jv-mic ${listening ? 'on' : ''}`} onClick={onCore} aria-label={listening ? 'Stop listening' : 'Start listening'}>
-          {phase === 'speaking' || phase === 'thinking' ? <Square size={18} /> : listening ? <Mic size={20} /> : <MicOff size={20} />}
-        </button>
-        <button type="button" className="jv-icon jv-toolbtn" onClick={() => setToolMenu((o) => !o)} aria-label="Tools" aria-expanded={toolsOpen}>
-          <LayoutGrid size={18} />
-        </button>
+        <Tip text={listening ? 'Stop listening' : 'Start listening (Space)'}>
+          <button type="button" className={`jv-mic ${listening ? 'on' : ''}`} onClick={onCore} aria-label={listening ? 'Stop listening' : 'Start listening'}>
+            {phase === 'speaking' || phase === 'thinking' ? <Square size={18} /> : listening ? <Mic size={20} /> : <MicOff size={20} />}
+          </button>
+        </Tip>
+        <Tip text="Tools menu: everything Ultron can use, switched on or off. Type / to filter.">
+          <button type="button" className="jv-icon jv-toolbtn" onClick={() => setToolMenu((o) => !o)} aria-label="Tools" aria-expanded={toolsOpen}>
+            <LayoutGrid size={18} />
+          </button>
+        </Tip>
         {toolsOpen && (
           <div className="jv-tools" role="group" aria-label="Tools">
             {shownTools.length === 0 && <p>No matching tool.</p>}
@@ -2349,7 +2389,15 @@ export function UltronPage() {
                 <small>From India · UPI</small>
                 <h3>A chai or coffee ☕</h3>
                 <img src="/support/upi.png" alt="UPI QR code" />
-                <p>Scan with any UPI app</p>
+                <p role="status">{upiSaid || (onPhone() ? 'On this phone: save the QR code, then pick it from the gallery in your UPI app. Or pay to the ID.' : 'Scan with any UPI app')}</p>
+                {onPhone() && (
+                  <button className="jv-reset jv-go" onClick={() => void saveQr().then(() => setUpiSaid('Saved to your gallery.')).catch((e) => setUpiSaid(errorText(e)))}>
+                    Download QR
+                  </button>
+                )}
+                <button className="jv-reset" onClick={() => void navigator.clipboard.writeText(UPI).then(() => setUpiSaid(`Copied: ${UPI}`)).catch(() => setUpiSaid(UPI))}>
+                  Copy UPI ID
+                </button>
               </article>
               <article>
                 <small>Outside India · crypto</small>
@@ -2446,55 +2494,67 @@ export function UltronPage() {
             </fieldset>
 
             <label>
-              Look
-              <select value={look} onChange={(e) => setLook(e.target.value as Look)}>
-                <option value="orb">Orb</option>
-                <option value="humanoid">Humanoid (Sentinel hologram, full screen)</option>
-              </select>
+              <span>Look</span>
+              <Tip text="How Ultron looks on screen: the orb, or the full-screen humanoid sentinel.">
+                <select value={look} onChange={(e) => setLook(e.target.value as Look)}>
+                  <option value="orb">Orb</option>
+                  <option value="humanoid">Humanoid (Sentinel hologram, full screen)</option>
+                </select>
+              </Tip>
             </label>
 
             <label>
-              Core
-              <select value={settings.orb} onChange={(e) => update({ orb: e.target.value as Settings['orb'] })}>
-                <option value="neural">Neural orb (red dust cloud, reacts to every state)</option>
-                <option value="classic">Classic web (lighter, no WebGL)</option>
-              </select>
+              <span>Core</span>
+              <Tip text="The orb renderer. Neural orb is the WebGL particle cloud; Classic web is lighter and needs no WebGL.">
+                <select value={settings.orb} onChange={(e) => update({ orb: e.target.value as Settings['orb'] })}>
+                  <option value="neural">Neural orb (red dust cloud, reacts to every state)</option>
+                  <option value="classic">Classic web (lighter, no WebGL)</option>
+                </select>
+              </Tip>
             </label>
 
             <label>
-              Brain
-              <select value={settings.model} onChange={(e) => update({ model: e.target.value as Settings['model'] })}>
-                <option value="ultron-free">Cloud first (fast, free, auto-fallback)</option>
-                <option value="qwen3.5:2b">Local only (private, slower)</option>
-              </select>
+              <span>Brain</span>
+              <Tip text="Cloud first asks the free cloud router first and falls back to the local Ollama model. Local only never sends your prompt off this PC (slower).">
+                <select value={settings.model} onChange={(e) => update({ model: e.target.value as Settings['model'] })}>
+                  <option value="ultron-free">Cloud first (fast, free, auto-fallback)</option>
+                  <option value="qwen3.5:2b">Local only (private, slower)</option>
+                </select>
+              </Tip>
             </label>
 
             <label>
-              Speech recognition
-              <select value={settings.ears} onChange={(e) => update({ ears: e.target.value as Settings['ears'] })}>
-                <option value="browser">Instant (browser, live captions; audio goes to Microsoft/Google)</option>
-                <option value="whisper">Private (local Whisper, ~2–4 s slower)</option>
-              </select>
+              <span>Speech recognition</span>
+              <Tip text="How your speech becomes text. Instant uses the browser recognizer (fast, audio goes to Microsoft/Google). Private runs Whisper locally (2–4 s slower, nothing leaves this PC).">
+                <select value={settings.ears} onChange={(e) => update({ ears: e.target.value as Settings['ears'] })}>
+                  <option value="browser">Instant (browser, live captions; audio goes to Microsoft/Google)</option>
+                  <option value="whisper">Private (local Whisper, ~2–4 s slower)</option>
+                </select>
+              </Tip>
             </label>
 
             <label>
-              Language you speak
-              <select value={settings.lang} onChange={(e) => update({ lang: e.target.value as Settings['lang'] })}>
-                <option value="en-IN">English (India)</option>
-                <option value="en-GB">English (UK)</option>
-                <option value="en-US">English (US)</option>
-                <option value="hi-IN">Hindi (Ultron replies in Hindi)</option>
-                <option value="pt-BR">Português (Brasil)</option>
-              </select>
+              <span>Language you speak</span>
+              <Tip text="The language you speak to Ultron in. Hindi makes Ultron reply in Hindi.">
+                <select value={settings.lang} onChange={(e) => update({ lang: e.target.value as Settings['lang'] })}>
+                  <option value="en-IN">English (India)</option>
+                  <option value="en-GB">English (UK)</option>
+                  <option value="en-US">English (US)</option>
+                  <option value="hi-IN">Hindi (Ultron replies in Hindi)</option>
+                  <option value="pt-BR">Português (Brasil)</option>
+                </select>
+              </Tip>
             </label>
 
             <label>
-              Voice engine
-              <select value={settings.engine} onChange={(e) => update({ engine: e.target.value as Settings['engine'] })}>
-                <option value="ultron">Ultron (deep, metallic)</option>
-                <option value="browser">Instant (browser neural voices)</option>
-                <option value="kokoro">Kokoro (local, ~3 s per sentence)</option>
-              </select>
+              <span>Voice engine</span>
+              <Tip text="How Ultron sounds. Ultron is the deep metallic voice, browser is instant neural voices, Kokoro is local (~3 s per sentence, private).">
+                <select value={settings.engine} onChange={(e) => update({ engine: e.target.value as Settings['engine'] })}>
+                  <option value="ultron">Ultron (deep, metallic)</option>
+                  <option value="browser">Instant (browser neural voices)</option>
+                  <option value="kokoro">Kokoro (local, ~3 s per sentence)</option>
+                </select>
+              </Tip>
             </label>
 
             {settings.engine === 'browser' ? (
@@ -2530,11 +2590,13 @@ export function UltronPage() {
             </label>
 
             <label>
-              Replies
-              <select value={settings.replyStyle} onChange={(e) => update({ replyStyle: e.target.value as Settings['replyStyle'] })}>
-                <option value="short">Short and snappy</option>
-                <option value="detailed">Detailed</option>
-              </select>
+              <span>Replies</span>
+              <Tip text="How long Ultron's spoken answers are: short and snappy, or detailed.">
+                <select value={settings.replyStyle} onChange={(e) => update({ replyStyle: e.target.value as Settings['replyStyle'] })}>
+                  <option value="short">Short and snappy</option>
+                  <option value="detailed">Detailed</option>
+                </select>
+              </Tip>
             </label>
 
             <label>
@@ -2553,8 +2615,10 @@ export function UltronPage() {
             </label>
 
             <label className="jv-check">
-              <input type="checkbox" checked={settings.bargeIn} onChange={(e) => update({ bargeIn: e.target.checked })} />
-              Interrupt Ultron by talking over it (best with headphones)
+              <Tip text="While Ultron is speaking, start talking to interrupt it. Works best with headphones.">
+                <input type="checkbox" checked={settings.bargeIn} onChange={(e) => update({ bargeIn: e.target.checked })} />
+              </Tip>
+              <span>Interrupt Ultron by talking over it (best with headphones)</span>
             </label>
 
             <label>
@@ -2563,12 +2627,16 @@ export function UltronPage() {
             </label>
 
             <label className="jv-check">
-              <input type="checkbox" checked={!!settings.autoListen} onChange={(e) => toggleHandsFree(e.target.checked)} />
-              Hands-free (start listening automatically without pressing Space)
+              <Tip text="Ultron starts listening on its own after each reply, without pressing Space or the mic button.">
+                <input type="checkbox" checked={!!settings.autoListen} onChange={(e) => toggleHandsFree(e.target.checked)} />
+              </Tip>
+              <span>Hands-free (start listening automatically without pressing Space)</span>
             </label>
             <label className="jv-check">
-              <input type="checkbox" checked={settings.wakeWord} onChange={(e) => update({ wakeWord: e.target.checked })} />
-              Say “Ultron” to start (follow-ups within 30 s don’t need it)
+              <Tip text="Only start listening when you say “Ultron”. Follow-up questions within 30 seconds don’t need it again.">
+                <input type="checkbox" checked={settings.wakeWord} onChange={(e) => update({ wakeWord: e.target.checked })} />
+              </Tip>
+              <span>Say “Ultron” to start (follow-ups within 30 s don’t need it)</span>
             </label>
 
             <fieldset>
@@ -2606,7 +2674,7 @@ export function UltronPage() {
                 onClick={() =>
                   void fetch('/v1/ultron/phone', { method: 'POST', headers: authHeaders() })
                     .then((r) => r.json())
-                    .then((d) => setPairing({ key: d.key, address: d.address }))
+                    .then(setPairing)
                 }
               >
                 Pair my phone
@@ -2617,8 +2685,15 @@ export function UltronPage() {
                   PC address: {pairing.address ?? 'install Tailscale, sign in, then press Pair again'}
                   <br />
                   Pairing key: <code>{pairing.key}</code>
-                  <br />
-                  Once, in a terminal on this PC: <code>tailscale serve --bg 8001</code>
+                  {pairing.address && (
+                    <>
+                      <br />
+                      {pairing.link.state === 'ready' && `This PC is ready for your phone (port ${pairing.port}).`}
+                      {pairing.link.state === 'allow' && <>Tailscale needs your OK once: <a href={pairing.link.url} target="_blank" rel="noreferrer">open its page</a>, allow it, then press Pair again.</>}
+                      {pairing.link.state === 'taken' && 'Another app already uses this PC’s Tailscale address, so Ultron left it alone. Your phone can’t connect until that app gives it up.'}
+                      {pairing.link.state === 'manual' && <>Once, in a terminal on this PC: <code>tailscale serve --bg {pairing.port}</code></>}
+                    </>
+                  )}
                 </p>
               )}
               <button
@@ -2893,7 +2968,8 @@ const CSS = `
 .jv-look-humanoid .jv-core-wrap{align-self:end;margin-bottom:6px}
 
 .jv-look-humanoid{background:#030102;--panel:rgba(10,2,3,.28)}
-.jv-top,.jv-stage,.jv-bar{z-index:1}
+.jv-top{z-index:2}
+.jv-stage,.jv-bar{z-index:1}
 .jv-fold{display:flex;align-items:center;gap:10px;width:100%;min-height:28px;padding:0;border:0;background:none;color:var(--acc);cursor:pointer;font:inherit;text-align:left}
 .jv-fold h2{margin:0!important}
 .jv-fold h2{flex:none}
@@ -3040,6 +3116,19 @@ const CSS = `
 .jv-voice li.next{border-color:color-mix(in srgb,var(--acc) 60%,transparent)}
 .jv-voice li.rec{border-color:var(--acc);box-shadow:0 0 16px color-mix(in srgb,var(--acc) 35%,transparent)}
 .jv-voice li.ok .jv-icon{color:#4ade80}
+.jv-tip{position:relative;display:inline-flex}
+.jv-tip-bubble{position:absolute;z-index:60;left:50%;bottom:calc(100% + 10px);transform:translateX(-50%) translateY(4px);width:max-content;max-width:260px;padding:8px 12px;border:1px solid var(--acc);border-radius:9px;background:#0a0305;color:var(--text);font:13px/1.4 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;font-weight:400;letter-spacing:0;text-transform:none;text-align:left;white-space:normal;pointer-events:none;opacity:0;visibility:hidden;transition:opacity .15s ease,transform .15s ease,visibility .15s;box-shadow:0 8px 26px rgba(0,0,0,.55)}
+.jv-tip:hover>.jv-tip-bubble,.jv-tip:has(:focus-visible)>.jv-tip-bubble{opacity:1;visibility:visible;transform:translateX(-50%) translateY(0)}
+.jv-tip-bottom>.jv-tip-bubble{top:calc(100% + 10px);bottom:auto;transform:translateX(-50%) translateY(-4px)}
+.jv-tip-bottom:hover>.jv-tip-bubble,.jv-tip-bottom:has(:focus-visible)>.jv-tip-bubble{transform:translateX(-50%) translateY(0)}
+.jv-tip-left>.jv-tip-bubble{left:auto;right:calc(100% + 10px);top:50%;bottom:auto;transform:translateX(4px) translateY(-50%)}
+.jv-tip-left:hover>.jv-tip-bubble,.jv-tip-left:has(:focus-visible)>.jv-tip-bubble{transform:translateX(0) translateY(-50%)}
+.jv-tip-right>.jv-tip-bubble{left:calc(100% + 10px);top:50%;bottom:auto;transform:translateX(-4px) translateY(-50%)}
+.jv-tip-right:hover>.jv-tip-bubble,.jv-tip-right:has(:focus-visible)>.jv-tip-bubble{transform:translateX(0) translateY(-50%)}
+.jv-drawer label{position:relative}
+.jv-drawer .jv-tip{display:flex;flex-direction:column;gap:8px;position:static}
+.jv-drawer .jv-check .jv-tip{flex-direction:row;align-items:center;gap:12px}
+.jv-drawer .jv-tip-bubble{max-width:240px}
 .jv-voice-line{flex:1;min-width:0;color:var(--text)}
 .jv-voice-rec{width:100%;color:var(--acc);animation:jv-blink 1s infinite}
 .jv-voice-actions{display:flex;gap:10px}

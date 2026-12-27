@@ -15,6 +15,7 @@ from __future__ import annotations
 import getpass
 import json
 import os
+import re
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -48,7 +49,7 @@ class Choice:
     label: str
     provider: str = ""  # ULTRON_PROVIDER; "" = OmniRoute or local only
     url: str = ""  # where to get a key
-    check: bool = True  # GET <base>/models with the key tells a bad key from a good one
+    check: bool = True  # check_key can tell a bad key from a good one
     omniroute: bool = False
 
 
@@ -174,18 +175,31 @@ def is_password_setting(name: str) -> bool:
 # -- checks -------------------------------------------------------------------------
 
 
-def check_key(base: str, key: str) -> bool | None:
+def key_refused(r: httpx.Response) -> bool:
+    """Did the provider refuse the key? Google says so with a 400, which can also
+    mean a bad request, so there its words decide (#355)."""
+    if r.status_code == 400:
+        words = r"valid API key|API key (not valid|expired)"
+        return re.search(words, r.text, re.I) is not None
+    return r.status_code in (401, 403)
+
+
+def check_key(base: str, key: str, model: str = "") -> bool | None:
     """True: the provider accepts the key. False: it refuses it. None: can't tell
     (offline, or the provider has no models list)."""
+    base, auth = base.rstrip("/"), {"Authorization": f"Bearer {key}"}
     try:
-        r = httpx.get(
-            f"{base.rstrip('/')}/models",
-            headers={"Authorization": f"Bearer {key}"},
-            timeout=8,
-        )
+        r = httpx.get(f"{base}/models", headers=auth, timeout=8)
+        if r.is_success and model:
+            # NVIDIA and OpenRouter list their models for any key (issue #309). An empty
+            # request is refused for a bad key, and costs nothing for a good one.
+            url = f"{base}/chat/completions"
+            chat = httpx.post(url, headers=auth, json={"model": model}, timeout=8)
+            if key_refused(chat):
+                return False
     except httpx.HTTPError:
         return None
-    if r.status_code in (401, 403):
+    if key_refused(r):
         return False
     return True if r.is_success else None
 
@@ -374,6 +388,7 @@ def _ask_key(
     base: str,
     key_name: str,
     current: str,
+    model: str,
 ) -> str:
     if choice.url:
         say(f"Get a key at {choice.url}")
@@ -383,7 +398,7 @@ def _ask_key(
         if not key or key == current or not choice.check or not base:
             return key
         say("Checking the key...")
-        ok = check_key(base, key)
+        ok = check_key(base, key, model)
         if ok:
             say("  [OK] The key works.")
             return key
@@ -424,15 +439,18 @@ def _ai(ask: Ask, secret: Ask, say: Say, v: dict[str, str]) -> Choice:
     else:
         v["ULTRON_API_BASE"] = ""
     v[key_name] = _ask_key(
-        ask, secret, say, choice, base, key_name, v.get(key_name, "")
+        ask, secret, say, choice, base, key_name, v.get(key_name, ""), default_model
     )
     model_q = "Model to use"
     if default_model:
         model_q += f" (empty = {default_model})"
+    # "ok" right after "[OK] The key works." is a reply, not a model (issue #302)
+    replies = ("ok", "okay", "y", "yes")
     current = v.get("ULTRON_BRAIN_MODEL", "")
-    if current == default_model:
+    if current == default_model or current.lower() in replies:
         current = ""
-    v["ULTRON_BRAIN_MODEL"] = _value(ask, secret, model_q, current, hidden=False)
+    model = _value(ask, secret, model_q, current, hidden=False)
+    v["ULTRON_BRAIN_MODEL"] = "" if model.lower() in replies else model
     return choice
 
 

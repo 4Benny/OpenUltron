@@ -152,6 +152,41 @@ def test_a_rejected_key_is_not_worded_as_a_missing_offline_model(
     assert "ollama pull" not in str(excinfo.value)
 
 
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [(401, "didn't accept the key"), (429, "usage limit")],
+)
+def test_a_slow_offline_model_does_not_hide_the_providers_reason(
+    ai, monkeypatch, code, expected
+):
+    monkeypatch.delenv("ULTRON_PROVIDER", raising=False)
+    ai.lines["own"] = [httpx.ReadTimeout("x")]
+    ai.status["brain"] = code
+    ai.lines[b.LOCAL_MODEL] = [httpx.ReadTimeout("x")]
+    with pytest.raises(b._NoBrain, match=expected):
+        list(pm._stream([]))
+
+
+def test_a_wrong_google_key_is_called_a_wrong_key(monkeypatch):
+    """Google answers 400, not 401: only the text of its answer tells (#355)."""
+
+    def answer(request):
+        if request.url.host == "ai.test":
+            return httpx.Response(400, text="Please pass a valid API key")
+        return httpx.Response(404)  # no offline model
+
+    def stream(method, url, timeout=None, **kw):
+        client = httpx.Client(transport=httpx.MockTransport(answer))
+        return client.stream(method, url, **kw)
+
+    monkeypatch.setattr(httpx, "stream", stream)
+    monkeypatch.setenv("ULTRON_PROVIDER", "gemini")
+    headers = {"Authorization": "Bearer k"}
+    monkeypatch.setattr(b, "_endpoint", lambda m: ("https://ai.test/v1", headers, m))
+    with pytest.raises(b._NoBrain, match="gemini didn't accept the key"):
+        list(pm._stream([]))
+
+
 def test_an_unreachable_cloud_keeps_the_missing_model_message(ai, monkeypatch):
     """An offline setup: nothing was ever reachable, so the un-pulled model is it."""
     monkeypatch.delenv("ULTRON_PROVIDER", raising=False)

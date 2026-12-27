@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -29,6 +31,7 @@ import psutil
 from ultron.core.utils import open_path
 
 _MAC = sys.platform == "darwin"
+_LINUX = sys.platform.startswith("linux")
 
 # site -> when open_website last opened it. ponytail: time only; a tab closed
 # within 3 minutes is "still open" until then.
@@ -199,6 +202,21 @@ _ALIASES = {
     "control panel": "control",
 }
 
+# Full app names on Linux, tried when no installed app has the spoken name itself.
+_VS_CODE = ("visual studio code", "code - oss")
+_LINUX_ALIASES = {
+    "settings": ("system settings",),
+    "vs code": _VS_CODE,
+    "vscode": _VS_CODE,
+    "visual studio code": _VS_CODE,
+}
+_FILE_MANAGER = {"files", "file explorer", "explorer", "file manager"}
+# Never closed on Linux: the desktop itself, and programs that run many other things.
+_LINUX_PROTECTED = re.compile(
+    r"systemd|plasmashell|kwin.*|gnome-shell|xorg|xwayland|sway|hyprland"
+    r"|python[\d.]*|(ba|da|fi|z)?sh|env|flatpak|snap|java|electron\d*|gjs|perl|wine.*"
+)
+
 
 # -- helpers -------------------------------------------------------------------
 
@@ -213,8 +231,91 @@ def _app_dirs() -> list[Path]:
     ]
 
 
+def _desktop_dirs() -> list[Path]:
+    """Where Linux keeps apps' .desktop files, the user's own first (XDG base dirs)."""
+    home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local/share")
+    system = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    dirs = [Path(d) for d in (home, *system.split(":"))]
+    return [d / "applications" for d in dirs if d.is_absolute()]
+
+
+def _desktop_entry(path: Path) -> dict[str, str]:
+    """The untranslated keys of a .desktop file's main section."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:  # e.g. a link left behind by an uninstalled app
+        return {}
+    main = text.partition("[Desktop Entry]")[2].partition("\n[")[0]
+    return dict(re.findall(r"^(\w+)[ \t]*=[ \t]*(.*?)[ \t]*$", main, re.M))
+
+
+def _linux_apps() -> dict[str, Path]:
+    """The apps a Linux desktop shows in its menu, by name, then by kind ("web browser")."""
+    here = set(filter(None, os.environ.get("XDG_CURRENT_DESKTOP", "").split(":")))
+    entries: dict[str, tuple[Path, dict[str, str]]] = {}
+    for root in _desktop_dirs():
+        for path in sorted(root.rglob("*.desktop")):
+            # The first file with an id wins, so a user's copy can also hide an app.
+            app_id = "-".join(path.relative_to(root).parts)
+            if app_id not in entries:
+                entries[app_id] = path, _desktop_entry(path)
+    shown = [
+        (path, e)
+        for path, e in entries.values()
+        if e.get("Type") == "Application"
+        and e.get("Name")
+        and "true" not in (e.get("NoDisplay"), e.get("Hidden"))
+        and not ("OnlyShowIn" in e and here.isdisjoint(e["OnlyShowIn"].split(";")))
+        and here.isdisjoint(e.get("NotShowIn", "").split(";"))
+    ]
+    found: dict[str, Path] = {}
+    for key in ("Name", "GenericName"):
+        for path, e in shown:
+            if e.get(key):
+                found.setdefault(e[key].lower(), path)
+    return found
+
+
+def _linux_app(key: str, apps: dict[str, Path]) -> Path | None:
+    """The app people mean by *key*: its name, a usual name for it, or whole words of one."""
+    if not key or key in apps:
+        return apps.get(key)
+    # Whole words only: "word" must not open a password manager.
+    word = re.compile(rf"(?<!\w){re.escape(key)}(?!\w)")
+    names = [n for n in _LINUX_ALIASES.get(key, ()) if n in apps]
+    names += sorted(filter(word.search, apps), key=len)
+    return apps[names[0]] if names else None
+
+
+def _linux_processes(want: str) -> list[psutil.Process]:
+    """The user's processes of an app from the desktop's menu, by exact program name."""
+    app = _linux_app("file manager" if want in _FILE_MANAGER else want, _linux_apps())
+    if app is None:  # part of the desktop, or not an app: nothing to close
+        return []
+    try:
+        command = shlex.split(_desktop_entry(app).get("Exec", ""))
+    except ValueError:  # unbalanced quotes
+        command = []
+    while command and (Path(command[0]).name == "env" or "=" in command[0]):
+        command.pop(0)  # env NAME=value program
+    # Flatpak names the app's own program in an option.
+    inner = [c.partition("=")[2] for c in command if c.startswith("--command=")]
+    exes = {Path(c).name.lower() for c in inner or command[:1]}
+    # Some start through a script of another name: google-chrome-stable runs chrome.
+    exes |= {want, _ALIASES.get(want, want)}
+    me = psutil.Process().username()
+    return [
+        p
+        for p in psutil.process_iter(["name", "username"])
+        if (exe := (p.info["name"] or "").lower()) in exes
+        and p.info["username"] == me
+        and exe not in _PROTECTED
+        and not _LINUX_PROTECTED.fullmatch(exe)
+    ]
+
+
 def _start_menu_shortcuts() -> dict[str, Path]:
-    """App name -> what opens it: Start Menu shortcuts on Windows, installed apps on macOS."""
+    """App name -> what opens it: Start Menu shortcuts on Windows, installed apps elsewhere."""
     if _MAC:
         # One level only: an .app bundle nests its own helper apps.
         found: dict[str, Path] = {}
@@ -222,6 +323,8 @@ def _start_menu_shortcuts() -> dict[str, Path]:
             for app in root.glob("*.app"):
                 found.setdefault(app.stem.lower(), app)
         return found
+    if _LINUX:
+        return _linux_apps()
     roots = [
         Path(os.environ.get("ProgramData", r"C:\ProgramData"))
         / r"Microsoft\Windows\Start Menu\Programs",
@@ -240,6 +343,8 @@ def _match_processes(name: str) -> list[psutil.Process]:
     from ultron.server.app_tracker import _NAMES
 
     want = name.lower().strip().removesuffix(".exe")
+    if _LINUX:
+        return _linux_processes(want)
     exe_targets = {k for k, v in _NAMES.items() if want in v.lower() or want == k}
     exe_targets.add(_ALIASES.get(want, want))
     procs = []
@@ -363,12 +468,15 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
             focus(hwnd)
             return f"{target} was already open; I brought it to the front."
-        if key in _ALIASES and not _MAC:  # the list holds Windows targets
+        if _LINUX and key in _FILE_MANAGER:
+            open_path(str(Path.home()))  # whichever file manager is the default
+            return f"Opened {target}."
+        if key in _ALIASES and not _MAC and not _LINUX:  # Windows targets
             open_path(_ALIASES[key])  # a fixed allow-list target
             return f"Opened {target}."
         lnks = _start_menu_shortcuts()
-        hit = lnks.get(key)
-        if hit is None:
+        hit = _linux_app(key, lnks) if _LINUX else lnks.get(key)
+        if hit is None and not _LINUX:
             partial = [p for n, p in lnks.items() if key in n]
             if _MAC:  # whole words first, then the shortest name: "codex" -> Codex, not CodexBar
                 partial.sort(
@@ -378,6 +486,13 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                     )
                 )
             hit = partial[0] if partial else None
+        if hit and hit.suffix == ".desktop":
+            # Not xdg-open, which shows the file in an editor. A session of its own
+            # keeps the app open when Ultron is stopped with Ctrl+C.
+            subprocess.run(
+                ["gio", "launch", str(hit)], check=True, start_new_session=True
+            )
+            return f"Opened {_desktop_entry(hit)['Name']}."
         if hit:
             open_path(str(hit))  # noqa: S606 -- a Start Menu shortcut / installed app
             return f"Opened {hit.stem}."

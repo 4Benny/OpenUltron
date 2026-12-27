@@ -10,6 +10,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+**Faster voice.** Hands-free with the local ears writes your sentence down while you
+pause, and answers as soon as it reads as finished instead of always waiting the full
+pause. The first words are spoken sooner.
+
+**Fixed:** short questions ("what time is it?") were ignored with the local ears.
+
+**Fixed:** quitting the desktop app left its server running, so the next launch attached
+to the old one.
+
 **Teach Ultron a task (Android).** Say "let me teach you to ...", do it once in any app,
 and Ultron repeats the same steps whenever you ask, without an AI. It stops when a button
 isn't there any more, asks before sending, buying or deleting, and never learns passwords.
@@ -66,6 +75,8 @@ once.
   `.terminal` files, and any file with the executable bit set, ask for a yes
   first, like `.exe` does.
 - The HUD skipped speaking sentences written only in Hindi (Devanagari) script.
+- Screen reading only saw the main monitor. Name another one ("what's on my second
+  monitor?") and Ultron now looks at that one.
 
 ## [1.1.0] - 2026-12-14 · Neural orb
 
