@@ -248,6 +248,7 @@ Ultron never learns passwords, codes or card numbers.
 | Ultron doesn't hear you | Phone Settings > Apps > Ultron > Permissions: allow the microphone. |
 | Your key isn't accepted | Create a new key and copy all of it. |
 | The AI is busy, or you reached its limit | Wait a moment, or add a second free key. |
+| Gemma's download stays at 0% | It needs Wi‑Fi that your phone counts as unmetered. In the phone's Wi‑Fi settings, tap your network and set it to **Unmetered** (also called "Not metered"). A hotspot from another phone usually counts as metered. |
 | Gemma is slow or closes | Your phone may have too little memory. Use a free AI key instead. |
 | Pilot's switch is grey, or "Restricted setting" | Do part 2 of [step 4](#4-switch-on-pilot). |
 | Pilot is on, but Android says it's malfunctioning, or Ultron still asks you to allow it | Switch **Ultron Pilot** off and on again in the Accessibility settings. |
