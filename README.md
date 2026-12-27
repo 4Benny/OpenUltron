@@ -236,7 +236,7 @@ uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser --g
 cd frontend && npx -y npm@11.19.0 install && cd ..
 ```
 
-Drop `--group desktop-native` if you do not have Rust installed; everything still works, a little slower.
+Drop `--group desktop-native` if you do not have Rust installed. The voice assistant still works, but `ultron memory` (indexing and searching your documents) needs it. On Windows, Rust also needs the MSVC Build Tools.
 
 ## 2. Local LLM (Ollama)
 
