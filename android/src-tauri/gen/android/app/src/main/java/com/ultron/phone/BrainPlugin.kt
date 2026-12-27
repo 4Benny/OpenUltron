@@ -269,7 +269,8 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
                         "checking"
                     }
                     DownloadManager.STATUS_FAILED -> "failed"
-                    DownloadManager.STATUS_PAUSED -> "waiting"
+                    // Pending too: on Wi-Fi that counts as metered, Android waits without a word (#388).
+                    DownloadManager.STATUS_PENDING, DownloadManager.STATUS_PAUSED -> "waiting"
                     else -> "loading"
                 }
             }
