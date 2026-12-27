@@ -77,6 +77,9 @@ once.
 - The HUD skipped speaking sentences written only in Hindi (Devanagari) script.
 - Screen reading only saw the main monitor. Name another one ("what's on my second
   monitor?") and Ultron now looks at that one.
+- On Windows and macOS, Ultron could refuse to start after a crash ("Another server is
+  already registered") when the system had given the old server's process number to
+  another program. `ultron stop` could also close that program.
 
 ## [1.1.0] - 2026-12-14 · Neural orb
 

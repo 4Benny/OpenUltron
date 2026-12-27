@@ -5,7 +5,7 @@ import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Se
 import { authHeaders, fetchUltronDiagnostics, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { cameraCommand, checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, LOOK_SAID, askedLook, lookCommand, onPhone, saveLink, shownLook, speakNative, stopNative, type Cam, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
-import { isHindi, replyIn } from '../lib/language';
+import { isHindi, replyIn, replyLanguage } from '../lib/language';
 import { isBargeIn, isPastEcho, shouldBargeIn, STOP_WORDS } from '../lib/echo';
 import { afterReply, backoff, BANNER, isDown, type Refusal } from '../lib/refusal';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, type Verdict } from '../lib/voiceCheck';
@@ -25,7 +25,7 @@ import { UpdateSheet, useUpdate } from '../components/PhoneUpdate';
 import { LinkQr, PhoneScan } from '../components/PhoneLink';
 import { PhoneSetup, type SetupStep } from '../components/PhoneSetup';
 import { Tip } from '../components/Tip';
-import { answer, cloudNames, errorText, forgetPcKeys, gemmaState, pcKeys, routes as phoneRoutes, saveQr, warmGemma, why } from '../lib/brain';
+import { answer, cloudNames, errorText, forgetPcKeys, gemmaState, openKeyPage, pcKeys, routes as phoneRoutes, saveQr, warmGemma, why } from '../lib/brain';
 import { hydrateVault } from '../lib/vault';
 import { parseCommand, runCommand } from '../lib/commands';
 import { routineCommand } from '../lib/routines';
@@ -47,6 +47,7 @@ import type { ErrorReportInput } from '../lib/errorReport';
  */
 
 const REPO = 'github.com/codeWithNitish01/OpenUltron';
+const INSTAGRAM = 'mrashwathama';
 // Tips: UPI in India, USDT (ERC-20) everywhere else. No link that opens a UPI app: PhonePe declines payments to a person that start from one.
 const UPI = 'openultron@ybl';
 const USDT = '0x0FCC9898c5b9a3AC2961a05bAcd983405F3Bc584';
@@ -175,21 +176,16 @@ function systemPrompt(s: Settings, brief = false): string {
       ? 'Reply in one to three short spoken sentences.'
       : 'Reply thoroughly but conversationally, in short spoken sentences.';
   const other = LANGUAGES.find((l) => l.tag === s.lang);
+  // the packs' own rule, except where lib/language has a fuller one (Portuguese, Spanish)
   const language =
-    other && s.lang !== 'pt-BR'
+    other && !['pt-BR', 'es-ES'].includes(s.lang)
       ? `Always reply in ${other.name}, whatever language the request is in.`
-      : s.lang === 'pt-BR'
-      ? 'Always reply in Brazilian Portuguese, whatever language the request is in. Address the user as "senhor".'
-      : s.lang === 'hi-IN'
-      ? 'Reply in simple spoken Hindi written in Devanagari script (keep English tech words in Latin letters).'
-      : // Hindi in Latin letters ("haan sir") goes to the English voice and comes out mangled.
-        'Reply in English. If the user speaks Hindi or Hinglish, reply in simple Hindi written in Devanagari script ' +
-        '(keep English tech words in Latin letters). Never write Hindi words in Latin letters: the voice cannot say them.';
+      : replyLanguage(s.lang, brief);
   if (brief)
     return (
       'You are Ultron, a calm, precise personal AI assistant speaking out loud. ' +
       'Asked who you are or who made you, say exactly: I am Ultron, an Artificial Intelligence created by your creator. Never call yourself Gemma. ' +
-      `${s.lang === 'hi-IN' ? language : 'Reply in English, or in Devanagari if the user speaks Hindi.'} ${length} No markdown, lists or emoji. ` +
+      `${language} ${length} No markdown, lists or emoji. ` +
       (s.callMe ? `Call the user "${s.callMe}" sometimes. ` : '') +
       `It is ${new Date().toLocaleString()}.`
     );
@@ -2352,6 +2348,7 @@ export function UltronPage() {
                 <a className="jv-reset jv-go" href={`https://${REPO}`} target="_blank" rel="noopener noreferrer">
                   {tr('Give a star')}
                 </a>
+                <Instagram className="jv-reset" />
               </article>
               <article>
                 <small>{tr('From India · UPI')}</small>
@@ -2706,6 +2703,18 @@ export function UltronPage() {
                 </>
               )}
             </fieldset>
+            <fieldset>
+              <legend>Credits</legend>
+              <p className="jv-hint">
+                Made by Nitish: <Instagram />
+              </p>
+              <p className="jv-hint">
+                Built on OpenJarvis and other open projects:{' '}
+                <a href={`https://${REPO}#credits-openjarvis`} target="_blank" rel="noopener noreferrer">
+                  see them all
+                </a>
+              </p>
+            </fieldset>
             <button className="jv-reset" onClick={() => (setShowSettings(false), setTour(0))}>
               {tr('Replay the setup tour')}
             </button>
@@ -2723,6 +2732,23 @@ export function UltronPage() {
     </div>
   );
 }
+
+/** The maker's Instagram. On the phone Android opens it: in the Instagram app, or else the browser. */
+const Instagram = ({ className }: { className?: string }) => (
+  <a
+    className={className}
+    href={`https://www.instagram.com/${INSTAGRAM}`}
+    target="_blank"
+    rel="noopener noreferrer"
+    onClick={(e) => {
+      if (!onPhone()) return;
+      e.preventDefault();
+      void openKeyPage('instagram').catch(() => undefined);
+    }}
+  >
+    @{INSTAGRAM} on Instagram
+  </a>
+);
 
 /** A labelled glowing bar; `spark` draws a history line in it, `mini` is the folded chip. */
 /** What the brain is, said the way the user configured it: a model name when the PC
@@ -2841,8 +2867,8 @@ const CSS = `
 @keyframes jv-rise{to{opacity:1;transform:none}}
 .jv-support .jv-punch{margin:6px 0 2px;font:600 19px/1.4 "Segoe UI",system-ui,sans-serif;letter-spacing:.01em;text-transform:none;color:var(--text)}
 .jv-cuppa{display:inline-block;min-width:3.4em;color:color-mix(in srgb,var(--acc) 55%,#fff);animation:jv-rise .3s forwards;opacity:0;transform:translateY(6px)}
-.jv-support-foot a{color:color-mix(in srgb,var(--acc) 55%,#fff)}.jv-later{background:none;border:none;color:var(--muted);text-decoration:underline dotted;cursor:pointer;font:inherit}
-.jv-support-cards .jv-reset{height:auto;padding:8px 16px;white-space:nowrap;text-decoration:none;font-size:13px;margin-top:auto}
+.jv-support-foot a,.jv-hint a{color:color-mix(in srgb,var(--acc) 55%,#fff)}.jv-later{background:none;border:none;color:var(--muted);text-decoration:underline dotted;cursor:pointer;font:inherit}
+.jv-support-cards .jv-reset+.jv-reset{margin-top:0}.jv-support-cards .jv-reset{height:auto;padding:8px 16px;white-space:nowrap;text-decoration:none;font-size:13px;margin-top:auto}
 .jv-pair code{user-select:all;word-break:break-all;color:var(--acc)}
 .jv-splash{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:var(--bg);pointer-events:none;animation:jv-splash 2.6s ease forwards}
 .jv-splash .jv-brand{font-size:34px}
