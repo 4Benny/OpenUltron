@@ -26,7 +26,7 @@ import { answer, cloudNames, errorText, forgetPcKeys, gemmaState, pcKeys, routes
 import { hydrateVault } from '../lib/vault';
 import { parseCommand, runCommand } from '../lib/commands';
 import { routineCommand } from '../lib/routines';
-import { fly, pilotState } from '../lib/pilot';
+import { fly, pilotState, whenPilotReady } from '../lib/pilot';
 import { lessons, parseTask, runTask } from '../lib/teach';
 import { facts, HANDS_NOTE, HANDS_SAID, memoryCommand, memoryNote, recitesHands } from '../lib/skills';
 import { PhoneVision } from '../components/PhoneVision';
@@ -322,6 +322,7 @@ export function UltronPage() {
   const flyingRef = useRef(flying);
   flyingRef.current = flying;
   const [pilotCard, setPilotCard] = useState<'old' | 'off' | 'ready' | null>(null);
+  useEffect(() => (pilotCard === 'off' ? whenPilotReady(() => setPilotCard('ready')) : undefined), [pilotCard]);
   const tapPilot = () => (flyingRef.current ? setFlying(false) : void pilotState().then(setPilotCard));
   const togglePilot = () =>
     fetch(`${hub()}/v1/ultron/pilot?on=${!pilot}`, { method: 'POST', headers: authHeaders() })

@@ -115,7 +115,7 @@ If it's on now, go straight to part 3. If Android says "Restricted setting", or 
 
 **Part 3: start it**
 
-1. Go back to Ultron, tap the crosshair and then **Start Pilot**.
+1. Go back to Ultron and tap **Start Pilot**. If you don't see it, tap the crosshair first.
 2. Say "Open Clock and set an alarm for 7."
 
 ### Settings for your phone brand
@@ -250,6 +250,7 @@ Ultron never learns passwords, codes or card numbers.
 | The AI is busy, or you reached its limit | Wait a moment, or add a second free key. |
 | Gemma is slow or closes | Your phone may have too little memory. Use a free AI key instead. |
 | Pilot's switch is grey, or "Restricted setting" | Do part 2 of [step 4](#4-switch-on-pilot). |
+| Pilot is on, but Android says it's malfunctioning, or Ultron still asks you to allow it | Switch **Ultron Pilot** off and on again in the Accessibility settings. |
 | You can't find Ultron Pilot in the settings | See [your phone brand](#settings-for-your-phone-brand). |
 | Pilot switched itself off | It does that after 5 quiet minutes and when the phone locks. Tap the crosshair again. If the Android switch is off too, see the battery settings for [your phone brand](#settings-for-your-phone-brand). |
 | "Your PC isn't answering" | Check that the PC is on, Ultron is running, and Tailscale is connected on both. Then update Ultron on the PC and press **Pair my phone** again. |
