@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+**Ultron on an iPhone, or any phone's browser.** The PC now serves a web app for the
+phone: talk, type and show it your camera, and the PC answers. In Settings, **Phone**,
+press **Pair my phone** and open the web app's code with the phone's camera. Only the
+app's files load without the pairing key, and the key opens only Ultron's own routes.
+See the [phone web app guide](docs/user-guide/phone.md).
+
 **Faster voice.** Hands-free with the local ears writes your sentence down while you
 pause, and answers as soon as it reads as finished instead of always waiting the full
 pause. The first words are spoken sooner.
@@ -74,6 +80,13 @@ once.
 
 ### Fixed
 
+- A model that finished without a word (it spent every token "thinking") ended
+  the reply silently, and the window then said it had ignored "my own voice".
+  An empty answer now counts as a failure: another model (with Gemini, its
+  lighter one first) or the local one takes over, and when nothing answers the
+  window says so plainly. OpenRouter now gets `reasoning_effort: "none"` too, as
+  NVIDIA does. A model there that answers 400 to it is asked again once without
+  it, and isn't sent it again.
 - On macOS, "open Chrome" (and any other app) failed with `module 'os' has no
   attribute 'startfile'`. Installed apps are now opened with `open`, and any
   installed app can be opened by name without a model call.

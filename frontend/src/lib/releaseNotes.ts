@@ -6,6 +6,12 @@ export type Notes = { version: string; items: [title: string, text: string][] };
 
 export const NOTES: Notes[] = [
   {
+    version: '1.0.10',
+    items: [
+      ['AI keys on older phones', 'Adding an AI key now also works on phones with an older Android System WebView.'],
+    ],
+  },
+  {
     version: '1.0.9',
     items: [
       ['Morning brief', 'Say “morning brief for” and your city once. Ultron tells you the day, the weather and the news, without an AI key.'],

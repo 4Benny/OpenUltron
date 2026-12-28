@@ -309,6 +309,15 @@ def test_geminis_lighter_model_answers_when_the_default_cant(gemini, cloud, fail
     assert asked == [FLASH, LITE] and cloud.slept == []
 
 
+def test_an_empty_answer_from_gemini_asks_its_lighter_model(gemini, cloud):
+    """Not straight to the local model, which many people don't have."""
+    asked = gemini([{"content": ""}, {"content": "Hello."}])
+    assert _ask() == "Hello."
+    assert asked == [FLASH, LITE] and cloud.slept == []
+    empty_answer = ultron_brain.EmptyAnswer(FLASH)
+    assert ultron_brain._spare_model(GOOGLE, FLASH, empty_answer) == LITE
+
+
 def test_when_both_gemini_models_are_busy_the_rest_goes_on_as_before(gemini, cloud):
     asked = gemini([503, 503], local="Hello from here.")
     assert _ask() == "Hello from here." and asked == [FLASH, LITE]

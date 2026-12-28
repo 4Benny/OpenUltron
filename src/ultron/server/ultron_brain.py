@@ -91,10 +91,14 @@ SPARE_MODELS = {"gemini-3.8-flash": "gemini-3.5-flash-lite"}
 
 
 def _spare_model(url: str, model_id: str, exc: Exception) -> str:
-    """Google's lighter model when this one can't answer right now, else ""."""
+    """Google's lighter model when this one can't answer right now, else "".
+    An empty answer counts as busy: the lighter model may still answer, and many
+    people have no local model to fall back on."""
     if urlparse(url).hostname != "generativelanguage.googleapis.com":
         return ""
-    if isinstance(exc, httpx.HTTPStatusError):
+    if isinstance(exc, EmptyAnswer):
+        busy = True
+    elif isinstance(exc, httpx.HTTPStatusError):
         busy = exc.response.status_code in (429, 500, 502, 503, 504)
     else:
         busy = isinstance(
@@ -103,15 +107,50 @@ def _spare_model(url: str, model_id: str, exc: Exception) -> str:
     return SPARE_MODELS.get(model_id, "") if busy else ""
 
 
-def _accepts_reasoning_effort(url: str, headers: dict[str, str]) -> bool:
+# Direct providers that take reasoning_effort (tested 2026-12-21: without "none",
+# NVIDIA's Nemotron thought for 17 s, used the whole token limit and said nothing).
+_ACCEPT_REASONING_EFFORT = ("integrate.api.nvidia.com", "openrouter.ai")
+
+
+# OpenRouter models that answered 400 to reasoning_effort: asked again without it,
+# and not sent it again while Ultron runs, so later messages cost one request.
+_REASONING_EFFORT_REFUSED_MODELS: set[str] = set()
+
+
+def _accepts_reasoning_effort(
+    url: str, headers: dict[str, str], model: str = ""
+) -> bool:
     """Whether the endpoint understands ``reasoning_effort: "none"``.
 
     OmniRoute's combos accept it. Among direct providers, NVIDIA's hosted
     Nemotron models need it: without it they spend the token budget on hidden
-    reasoning and return empty content. Other providers differ, so keep
+    reasoning and return empty content. OpenRouter passes it on to its models,
+    except those that already refused it. Other providers differ, so keep
     omitting it there.
     """
-    return not headers or "integrate.api.nvidia.com" in url
+    if model in _REASONING_EFFORT_REFUSED_MODELS:
+        return False
+    return not headers or any(host in url for host in _ACCEPT_REASONING_EFFORT)
+
+
+def _refuses_reasoning_effort(url: str, response: httpx.Response) -> bool:
+    """Whether OpenRouter answered 400 because the model won't take reasoning_effort.
+    A streamed response must be read first."""
+    return (
+        "openrouter.ai" in url
+        and response.status_code == 400
+        and "reasoning" in response.text.lower()
+    )
+
+
+def _mark_reasoning_effort_refused(model: str) -> None:
+    """Send *model* no reasoning_effort from now on."""
+    _REASONING_EFFORT_REFUSED_MODELS.add(model)
+    logger.warning("%s refused reasoning_effort; asking again without it", model)
+
+
+class _ReasoningEffortRefused(Exception):
+    """A stream was refused for reasoning_effort: ask again without it."""
 
 
 def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
@@ -835,6 +874,11 @@ class _NoLocalModel(_NoBrain):
     """Ollama is running, but LOCAL_MODEL was never pulled."""
 
 
+class EmptyAnswer(Exception):
+    """The model ended without text or a tool call (e.g. it spent every token
+    thinking): a failure, so the next model or the local one takes over."""
+
+
 # Which ear answered last, and why it changed. A mode that quietly moves — a dead key,
 # a refused gateway, a local model that was pulled yesterday and is gone today — is the
 # single hardest thing to see from a bug report, so the switch is written once, when it
@@ -970,22 +1014,28 @@ def _chat(
         "messages": _signed(url, _unsigned(messages)),
         "max_tokens": 700,
     }
-    if _accepts_reasoning_effort(url, headers):
+    if _accepts_reasoning_effort(url, headers, model):
         body["reasoning_effort"] = "none"
     if tools:
         body["tools"] = _tools()
     try:
         t = time.time()
-        r = httpx.post(
-            url, json=body, headers=headers, timeout=httpx.Timeout(60, connect=2.0)
-        )
+        timeout = httpx.Timeout(60, connect=2.0)
+        r = httpx.post(url, json=body, headers=headers, timeout=timeout)
+        if "reasoning_effort" in body and _refuses_reasoning_effort(url, r):
+            _mark_reasoning_effort_refused(model)
+            del body["reasoning_effort"]
+            r = httpx.post(url, json=body, headers=headers, timeout=timeout)
         r.raise_for_status()
         if not headers and url == f"{OMNIROUTE}/v1/chat/completions":
             _OMNIROUTE_DOWN_UNTIL = 0.0
         data = r.json()
         _BRAIN.update(model=data.get("model", ""), ms=int((time.time() - t) * 1000))
+        message = data["choices"][0]["message"]
+        if not (message.get("content") or "").strip() and not message.get("tool_calls"):
+            raise EmptyAnswer(model)
         _say_route("cloud")
-        return data["choices"][0]["message"]
+        return message
     except Exception as exc:
         if (
             not headers
@@ -1068,6 +1118,8 @@ def _why_no_brain(
             f"My AI provider {who} didn't accept the key. Check it in "
             "cloud-keys.env and restart me."
         )
+    if isinstance(exc, EmptyAnswer):
+        return f"My AI provider {who} sent an empty answer. Try asking again."
     if status == 429:
         return f"I've reached my AI provider's usage limit on {who}. Try again later."
     if status >= 500:
@@ -1124,7 +1176,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
         "stream": True,
         "tools": _tools(own_browser),
     }
-    if not _accepts_reasoning_effort(url, headers):
+    if not _accepts_reasoning_effort(url, headers, model_id):
         # a provider directly: some reject reasoning_effort
         body.pop("reasoning_effort")
         # OpenAI's GPT-6 and Claude's new models refuse a temperature
@@ -1144,7 +1196,11 @@ def _chat_stream(  # -> Generator[str, None, dict]
                 r.raise_for_status()
             except httpx.HTTPStatusError as bad:
                 if bad.response.status_code == 400:  # what was wrong with the request
-                    logger.warning("%s: %s", model_id, redact(r.read().decode()[:400]))
+                    error_text = r.read().decode()
+                    if "reasoning_effort" in body and _refuses_reasoning_effort(url, r):
+                        _mark_reasoning_effort_refused(model_id)
+                        raise _ReasoningEffortRefused(model_id) from bad
+                    logger.warning("%s: %s", model_id, redact(error_text[:400]))
                 raise
             if not headers and url == f"{OMNIROUTE}/v1/chat/completions":
                 _OMNIROUTE_DOWN_UNTIL = 0.0
@@ -1186,7 +1242,15 @@ def _chat_stream(  # -> Generator[str, None, dict]
                         slot["function"]["name"] or fn.get("name") or ""
                     )
                     slot["function"]["arguments"] += fn.get("arguments") or ""
+        if not content.strip() and not calls:
+            raise EmptyAnswer(model_id)  # nothing was sent: another model may answer
     except Exception as exc:
+        if isinstance(exc, _ReasoningEffortRefused):  # nothing sent yet: once more
+            return (
+                yield from _chat_stream(
+                    messages, own_browser, model, effort, waits, local_down, spare=spare
+                )
+            )
         if content or calls:
             raise
         if model != CLOUD_MODEL and not spare:
@@ -2559,15 +2623,23 @@ def _check(request: Request, json_body: bool = False) -> None:
     GETs carry no Origin, so this is what keeps it from reading the action
     log, reminders or app usage.
     """
-    origin = request.headers.get("origin")
-    if origin is not None and origin not in _ALLOWED_ORIGINS:
-        raise HTTPException(status_code=403, detail="Origin not allowed")
     from ultron import owner_lock, phone_link
 
+    origin = request.headers.get("origin")
+    local = phone_link.is_local(request.headers)
+    phone = not local and phone_link.verify(request.headers.get(phone_link.HEADER))
+    # The phone's web app comes from this PC's own ts.net address.
+    web_app = phone and phone_link.phone_origin_allowed(
+        origin,
+        request.headers.get("host"),
+        relayed=phone_link.host_of(request.headers.get("host"))
+        in phone_link.LOCAL_HOSTS,
+    )
+    if origin is not None and origin not in _ALLOWED_ORIGINS and not web_app:
+        raise HTTPException(status_code=403, detail="Origin not allowed")
+
     # Off this PC: only the paired phone (Tailscale), carrying its key.
-    if not phone_link.is_local(request.headers) and not phone_link.verify(
-        request.headers.get(phone_link.HEADER)
-    ):
+    if not local and not phone:
         raise HTTPException(status_code=403, detail="Host not allowed")
 
     owner_lock.owner_ok.set(owner_lock.verify(request.headers.get("x-ultron-owner")))
