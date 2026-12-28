@@ -36,7 +36,7 @@ def test_explain_auth_error_from_the_status(
     assert detail["cause"] == "auth"
     assert "didn't accept the key" in detail["message"]
     assert "cloud-keys.env" in detail["message"]
-    assert "ultron doctor" in detail["steps"]
+    assert "uv run ultron doctor" in detail["steps"]
     assert detail["provider"] == "custom"
 
 

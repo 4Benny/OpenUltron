@@ -136,33 +136,9 @@ export const es: Dictionary = {
   'Nothing yet.': 'Nada todavía.',
 
   // support card
-  'Support Ultron': 'Apoya a Ultron',
   'Support Ultron ♥': 'Apoya a Ultron ♥',
-  'ULTRON // YOUR MONTH, WRAPPED': 'ULTRON // TU MES, EN RESUMEN',
-  'ULTRON // HELLO, HUMAN': 'ULTRON // HOLA, HUMANO',
-  'Close': 'Cerrar',
-  'things I did for you': 'cosas que hice por ti',
-  'day we worked together': 'día que trabajamos juntos',
-  'days we worked together': 'días que trabajamos juntos',
-  'ads, trackers or paywalls': 'anuncios, rastreadores o muros de pago',
-  "If I've been useful, is that worth one ": 'Si te he sido útil, ¿eso vale un ',
-  'Free, private, no ads. If you like me, buy my human a ': 'Gratis, privado y sin anuncios. Si te gusto, ¿le invitas a mi humano un ',
-  'Free': 'Gratis',
+  'Supporters join the Hall of fame ♥': 'Quienes apoyan entran al Salón de la fama ♥',
   '⭐ Star on GitHub': '⭐ Estrella en GitHub',
-  'Costs nothing. Helps others find me.': 'No cuesta nada y ayuda a que otros me encuentren.',
-  'Give a star': 'Dar una estrella',
-  'From India · UPI': 'Desde India · UPI',
-  'A chai or coffee ☕': 'Un chai o un café ☕',
-  'UPI QR code': 'Código QR de UPI',
-  'Scan with any UPI app': 'Escanéalo con cualquier app de UPI',
-  'Outside India · crypto': 'Fuera de India · cripto',
-  'QR code for the USDT (ERC-20) address': 'Código QR de la dirección USDT (ERC-20)',
-  'Copy address': 'Copiar dirección',
-  'Supporters join the': 'Quienes apoyan entran al',
-  'Hall of fame ♥': 'Salón de la fama ♥',
-  '. Built by one human, mostly at 3 AM; Ultron stays free either way.':
-    '. Hecho por un solo humano, casi siempre a las 3 a. m.; Ultron seguirá siendo gratis de todos modos.',
-  'Maybe later': 'Quizás después',
 
   // settings
   'Settings': 'Configuración',
@@ -413,12 +389,6 @@ export const es: Dictionary = {
     'Ultron empieza a escuchar solo después de cada respuesta, sin pulsar Espacio ni el botón del micrófono.',
   'Only start listening when you say “Ultron”. Follow-up questions within 30 seconds don’t need it again.':
     'Solo empieza a escuchar cuando dices “Ultron”. Las preguntas de seguimiento en 30 segundos no lo necesitan otra vez.',
-  'On this phone: save the QR code, then pick it from the gallery in your UPI app. Or pay to the ID.':
-    'En este teléfono: guarda el código QR y luego elígelo desde la galería en tu app de UPI. O paga al ID.',
-  'Saved to your gallery.': 'Guardado en tu galería.',
-  'Download QR': 'Descargar QR',
-  'Copy UPI ID': 'Copiar ID de UPI',
-  'Copied: {id}': 'Copiado: {id}',
   'This PC is ready for your phone (port {port}).': 'Este PC está listo para tu teléfono (puerto {port}).',
   'Tailscale needs your OK once:': 'Tailscale necesita tu permiso una vez:',
   'open its page': 'abre su página',
