@@ -184,6 +184,7 @@ With an AI, you can also ask:
 | You want to | Say |
 |---|---|
 | Look something up | "Weather in Pune", "What's in the news?", "Who won the match?" |
+| Start your day | "Morning brief for Pune", then just "Morning brief" |
 | Remember something | "Remember that I park on level 3" |
 | Get it back, or delete it | "Where did I park?", "Forget where I park" |
 

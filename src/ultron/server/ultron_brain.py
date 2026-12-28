@@ -86,6 +86,24 @@ PROVIDERS = {  # name: (OpenAI-compatible base URL, key name, default model)
 }
 
 
+# Asked with the same key when the default model is busy, over its limit or silent.
+# The Android app does the same (#312).
+SPARE_MODELS = {"gemini-3.8-flash": "gemini-3.5-flash-lite"}
+
+
+def _spare_model(url: str, model_id: str, exc: Exception) -> str:
+    """Google's lighter model when this one can't answer right now, else ""."""
+    if urlparse(url).hostname != "generativelanguage.googleapis.com":
+        return ""
+    if isinstance(exc, httpx.HTTPStatusError):
+        busy = exc.response.status_code in (429, 500, 502, 503, 504)
+    else:
+        busy = isinstance(
+            exc, (httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError)
+        )
+    return SPARE_MODELS.get(model_id, "") if busy else ""
+
+
 def _accepts_reasoning_effort(url: str, headers: dict[str, str]) -> bool:
     """Whether the endpoint understands ``reasoning_effort: "none"``.
 
@@ -940,10 +958,12 @@ def _local_stream(messages: list[dict[str, Any]]):
     return {"role": "assistant", "content": content}
 
 
-def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
+def _chat(
+    messages: list[dict[str, Any]], tools: bool, ask: str = CLOUD_MODEL
+) -> dict[str, Any]:
     """One non-streamed completion: cloud combo first, local model as backup."""
     global _OMNIROUTE_DOWN_UNTIL
-    url, headers, model = _endpoint(CLOUD_MODEL)
+    url, headers, model = _endpoint(ask)
     if _skip_dead_omniroute(url, headers):
         _say_route("local", "cloud refused a moment ago; not asking it again yet")
         return _local(messages)
@@ -975,6 +995,9 @@ def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
             and isinstance(exc, _UNREACHABLE)
         ):
             _OMNIROUTE_DOWN_UNTIL = time.monotonic() + 30.0
+        if other := _spare_model(url, model, exc):
+            logger.warning("%s failed (%s); asking %s", model, exc, other)
+            return _chat(messages, tools, other)
         _say_route("local", f"cloud failed ({exc}); {LOCAL_MODEL} without tools")
         return _local(messages)
 
@@ -1079,11 +1102,13 @@ def _chat_stream(  # -> Generator[str, None, dict]
     effort: str | None = None,
     waits: tuple[int, ...] = (1, 2),
     local_down: bool = False,
+    spare: bool = False,
 ):
     """Streamed completion with tools: yields text deltas, returns the full
     message (content + tool_calls). The combo, then the local model, if it fails first.
     A busy provider is asked again, after each of `waits` seconds, only when neither
-    answers: silence is worse than a backup model."""
+    answers: silence is worse than a backup model. `spare`: `model` is already the
+    provider's lighter one (SPARE_MODELS)."""
     global _OMNIROUTE_DOWN_UNTIL
     url, headers, model_id = _endpoint(model)
     if _skip_dead_omniroute(url, headers):
@@ -1165,7 +1190,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
     except Exception as exc:
         if content or calls:
             raise
-        if model != CLOUD_MODEL:
+        if model != CLOUD_MODEL and not spare:
             _say_route("cloud", f"{model} failed ({exc}); asking {CLOUD_MODEL}")
             return (
                 yield from _chat_stream(
@@ -1178,6 +1203,19 @@ def _chat_stream(  # -> Generator[str, None, dict]
             and isinstance(exc, _UNREACHABLE)
         ):
             _OMNIROUTE_DOWN_UNTIL = time.monotonic() + 30.0
+        if other := _spare_model(url, model_id, exc):
+            logger.warning("%s failed (%s); asking %s", model_id, exc, other)
+            return (
+                yield from _chat_stream(
+                    _unsigned(messages),
+                    own_browser,
+                    other,
+                    effort,
+                    waits,
+                    local_down,
+                    spare=True,
+                )
+            )
         local_exc = None
         if not local_down:
             _say_route("local", f"cloud failed ({exc}); {LOCAL_MODEL} without tools")
@@ -1209,7 +1247,13 @@ def _chat_stream(  # -> Generator[str, None, dict]
             time.sleep(waits[0])
             return (
                 yield from _chat_stream(
-                    messages, own_browser, model, effort, waits[1:], local_down=True
+                    messages,
+                    own_browser,
+                    model,
+                    effort,
+                    waits[1:],
+                    local_down=True,
+                    spare=spare,
                 )
             )
         raise _NoBrain(_why_no_brain(exc, headers, local_exc)) from exc

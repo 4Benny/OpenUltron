@@ -6,6 +6,13 @@ export type Notes = { version: string; items: [title: string, text: string][] };
 
 export const NOTES: Notes[] = [
   {
+    version: '1.0.9',
+    items: [
+      ['Morning brief', 'Say “morning brief for” and your city once. Ultron tells you the day, the weather and the news, without an AI key.'],
+      ['In a routine', 'Say “when I wake up, volume 40 and morning brief”. After that, “good morning” does both.'],
+    ],
+  },
+  {
     version: '1.0.8',
     items: [
       ['Speak Spanish', 'Choose Español in Settings, Voice and language, and Ultron listens and answers in Spanish. Say “yes” and “no” in English for now.'],

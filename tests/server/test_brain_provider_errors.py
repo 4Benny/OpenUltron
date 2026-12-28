@@ -271,6 +271,78 @@ def test_a_wrong_google_key_is_called_a_wrong_key(cloud, monkeypatch):
     assert "gemini didn't accept the key" in _ask()
 
 
+FLASH, LITE = next(iter(ultron_brain.SPARE_MODELS.items()))
+
+
+@pytest.fixture
+def gemini(cloud, monkeypatch):
+    """`cloud`, as Google with its default model. Returns the models asked, in order."""
+
+    def start(replies, local=None):
+        cloud(replies, GOOGLE, local=local)
+        asked = []
+
+        def endpoint(model):
+            name = FLASH if model == ultron_brain.CLOUD_MODEL else model
+            return GOOGLE, {"Authorization": "Bearer k"}, name
+
+        stream = ultron_brain.httpx.stream
+
+        def note(method, url, json, **kw):
+            if url == GOOGLE:
+                asked.append(json["model"])
+            return stream(method, url, json=json, **kw)
+
+        monkeypatch.setenv("ULTRON_PROVIDER", "gemini")
+        monkeypatch.setattr(ultron_brain, "_endpoint", endpoint)
+        monkeypatch.setattr(ultron_brain.httpx, "stream", note)
+        return asked
+
+    return start
+
+
+@pytest.mark.parametrize("failure", [503, 429, httpx.ReadTimeout("slow")])
+def test_geminis_lighter_model_answers_when_the_default_cant(gemini, cloud, failure):
+    """Before the local model, and without waiting (#371, #386, #389)."""
+    asked = gemini([failure, {"content": "Hello."}], local="Hello from here.")
+    assert _ask() == "Hello."
+    assert asked == [FLASH, LITE] and cloud.slept == []
+
+
+def test_when_both_gemini_models_are_busy_the_rest_goes_on_as_before(gemini, cloud):
+    asked = gemini([503, 503], local="Hello from here.")
+    assert _ask() == "Hello from here." and asked == [FLASH, LITE]
+    asked = gemini([503] * 4)
+    assert "gemini is overloaded" in _ask()
+    assert asked == [FLASH, LITE, LITE, LITE] and cloud.slept == [1, 2]
+
+
+def test_a_wrong_gemini_key_is_not_tried_on_the_other_model(gemini):
+    asked = gemini([401])
+    assert "didn't accept the key" in _ask() and asked == [FLASH]
+
+
+def test_the_non_streamed_brain_asks_geminis_lighter_model_too(gemini, monkeypatch):
+    asked = gemini([])
+
+    def post(url, json, **kw):
+        asked.append(json["model"])
+        status = 503 if json["model"] == FLASH else 200
+        answer = {"choices": [{"message": {"content": "Hello."}}]}
+        request = httpx.Request("POST", url)
+        return httpx.Response(status, json=answer, request=request)
+
+    monkeypatch.setattr(ultron_brain.httpx, "post", post)
+    said = ultron_brain._chat([{"role": "user", "content": "hi"}], False)
+    assert said["content"] == "Hello." and asked == [FLASH, LITE]
+
+
+def test_only_google_has_a_lighter_model_to_ask():
+    slow = httpx.ReadTimeout("slow")
+    assert ultron_brain._spare_model("https://ai.test/v1/chat", FLASH, slow) == ""
+    assert ultron_brain._spare_model(GOOGLE, "gemini-of-my-choice", slow) == ""
+
+
 OMNIROUTE_CHAT = f"{ultron_brain.OMNIROUTE}/v1/chat/completions"
 PULL = f"ollama pull {ultron_brain.LOCAL_MODEL}"
 
