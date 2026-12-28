@@ -849,13 +849,29 @@ def _local_too_slow() -> _NoBrain:
     )
 
 
+def _local_off() -> _NoBrain:
+    return _NoBrain(
+        f"My offline model ({LOCAL_MODEL}) can't answer: Ollama isn't running."
+    )
+
+
 def _check_local(r: httpx.Response) -> None:
-    """raise_for_status, but a missing model (Ollama's 404) says how to get it."""
+    """raise_for_status, in words for the user: a missing model (Ollama's 404) says
+    how to get it, and one too big for this PC says so."""
     try:
         r.raise_for_status()
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code != 404:
-            raise
+            said = r.read().decode(errors="replace")
+            logger.warning("Ollama, %s: %s", LOCAL_MODEL, redact(said[:400]))
+            why = (
+                "it needs more memory than is free."
+                if "memory" in said
+                else f"Ollama gave error {exc.response.status_code}."
+            )
+            raise _NoBrain(
+                f"My offline model ({LOCAL_MODEL}) can't answer: {why}"
+            ) from exc
         raise _NoLocalModel(
             f"My offline model isn't installed. Run: ollama pull {LOCAL_MODEL}"
         ) from exc
@@ -871,6 +887,8 @@ def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
         )
     except httpx.ReadTimeout as exc:
         raise _local_too_slow() from exc
+    except _UNREACHABLE as exc:
+        raise _local_off() from exc
     _check_local(r)
     _BRAIN.update(model=LOCAL_MODEL, ms=int((time.time() - t) * 1000))
     content = (r.json().get("message") or {}).get("content") or ""
@@ -911,6 +929,10 @@ def _local_stream(messages: list[dict[str, Any]]):
         if marked:  # part of the answer is out already
             raise
         raise _local_too_slow() from exc
+    except _NoBrain:
+        raise
+    except _UNREACHABLE as exc:
+        raise _local_off() from exc
     if not marked:
         _BRAIN.update(model=LOCAL_MODEL, ms=int((time.time() - t) * 1000))
     return {"role": "assistant", "content": content}
@@ -1006,8 +1028,11 @@ def _provider_label() -> str:
     return name
 
 
-def _why_no_brain(exc: Exception, headers: dict[str, str]) -> str:
-    """What the user can do about a cloud failure, with nothing from the key in it."""
+def _why_no_brain(
+    exc: Exception, headers: dict[str, str], local: Exception | None = None
+) -> str:
+    """What the user can do about a cloud failure, with nothing from the key in it.
+    local: how the offline model failed after it, told when OmniRoute isn't there."""
     who = _provider_label()
     status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else 0
     if headers.get("Authorization", "").strip() == "Bearer":
@@ -1030,6 +1055,7 @@ def _why_no_brain(exc: Exception, headers: dict[str, str]) -> str:
         return (
             f"OmniRoute, which connects me to an AI, {problem}. To pick an AI with a "
             f"free key instead, close me and run {SETUP_HINT}."
+            + (f" {local}" if isinstance(local, _NoBrain) else "")
         )
     why = ""
     if status:
@@ -1150,6 +1176,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
             and isinstance(exc, _UNREACHABLE)
         ):
             _OMNIROUTE_DOWN_UNTIL = time.monotonic() + 30.0
+        local_exc = None
         if not local_down:
             _say_route("local", f"cloud failed ({exc}); {LOCAL_MODEL} without tools")
             try:
@@ -1164,7 +1191,8 @@ def _chat_stream(  # -> Generator[str, None, dict]
                     exc, _UNREACHABLE
                 ):
                     raise
-            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.HTTPStatusError):
+            except _NoBrain as failed:
+                local_exc = failed
                 _say_route(
                     "none",
                     f"cloud failed ({exc}) and local {LOCAL_MODEL} didn't answer",
@@ -1182,7 +1210,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
                     messages, own_browser, model, effort, waits[1:], local_down=True
                 )
             )
-        raise _NoBrain(_why_no_brain(exc, headers)) from exc
+        raise _NoBrain(_why_no_brain(exc, headers, local_exc)) from exc
     return {
         "role": "assistant",
         "content": content,
