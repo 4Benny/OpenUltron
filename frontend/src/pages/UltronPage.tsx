@@ -151,6 +151,9 @@ async function isOwnerVoice(ring: Ring, from: number, to: number): Promise<Verdi
   return checkOwnerPcm(pcm, ring.rate);
 }
 
+/** Linux's WebKitGTK window and Android's WebView have no speechSynthesis. */
+const HAS_BROWSER_VOICE = typeof speechSynthesis !== 'undefined';
+
 function loadSettings(): Settings {
   try {
     const saved = JSON.parse(localStorage.getItem('ultron.settings') || '{}');
@@ -160,6 +163,7 @@ function loadSettings(): Settings {
     if (saved.orb !== 'neural' && saved.orb !== 'classic') delete saved.orb;
     // Phone, once: everyone starts with the neural orb, then chooses their own default in Settings.
     if (onPhone() && !saved.look) Object.assign(saved, { look: 'orb', orb: 'neural' });
+    if (!HAS_BROWSER_VOICE && !onPhone() && saved.engine === 'browser') saved.engine = 'ultron'; // it would be silent
     return { ...DEFAULTS, ...saved };
   } catch {
     return DEFAULTS;
@@ -267,6 +271,7 @@ async function ultronSpeech(text: string, lang: string, signal?: AbortSignal): P
 }
 
 function pickBrowserVoice(name: string): SpeechSynthesisVoice | undefined {
+  if (!HAS_BROWSER_VOICE) return undefined;
   const voices = speechSynthesis.getVoices();
   if (name) return voices.find((v) => v.name === name);
   // Edge ships natural neural voices; prefer a British male, then any en-GB.
@@ -983,6 +988,7 @@ export function UltronPage() {
         const own = hindi ? 'hi-IN' : s.lang.startsWith('en') ? '' : s.lang; // its voice, not an English one
         // Android's WebView has no speechSynthesis: the phone's own voice instead.
         if (onPhone()) return void speakNative(text, own || s.lang, isMaleVoice(s.kokoroVoice), s.rate).catch(() => undefined).then(resolve);
+        if (!HAS_BROWSER_VOICE) return resolve(); // the reply is still on screen
         const u = new SpeechSynthesisUtterance(text);
         const v = own ? speechSynthesis.getVoices().find((x) => x.lang === own) : pickBrowserVoice(s.browserVoice);
         if (v) u.voice = v;
@@ -1007,7 +1013,7 @@ export function UltronPage() {
       l.length && l[l.length - 1].role === 'ultron' && !l[l.length - 1].text ? l.slice(0, -1) : l,
     );
     if (onPhone()) stopNative();
-    else speechSynthesis.cancel();
+    else if (HAS_BROWSER_VOICE) speechSynthesis.cancel();
     try {
       sourceRef.current?.stop();
     } catch {
@@ -1211,6 +1217,11 @@ export function UltronPage() {
       // The brain adds live data, Gmail, PC control, memory and reminders,
       // streamed so speech starts on the first sentence. If it fails before
       // answering, we fall back to plain streaming chat below.
+      // emptyResponse: the brain finished without a word and without an error. That
+      // means it heard Ultron's own voice and dropped it on purpose: no fallbacks.
+      let emptyResponse = false;
+      let brainReportedError = false;
+      let lastError = '';
       if (s.model !== LOCAL_MODEL && isSynced()) {
         try {
           const r = await fetch(hub() + '/v1/ultron/reply/stream', {
@@ -1242,6 +1253,7 @@ export function UltronPage() {
                 visionMini.current?.();
             }
             else if (ev.type === 'error') {
+              brainReportedError = true;
               orbBeat('errorAt');
               const detail: BrainErrorDetail | undefined = ev.detail;
               setErrorReport({
@@ -1270,6 +1282,7 @@ export function UltronPage() {
             events.forEach(onEvent);
             if (chunk) feed(chunk);
           }
+          emptyResponse = !full && !brainReportedError;
         } catch {
           if (runId !== runIdRef.current) return;
         } finally {
@@ -1277,13 +1290,14 @@ export function UltronPage() {
           pollRef.current?.(); // "vision mode" and similar commands show at once
         }
       }
-      for (const [url, req, headers] of full ? [] : routes) {
+      for (const [url, req, headers] of full || emptyResponse ? [] : routes) {
         try {
           for await (const { delta } of streamTokens(url, req, abort.signal, headers)) feed(delta);
           break;
         } catch (e) {
           if (runId !== runIdRef.current) return;
           if (full) break; // never splice a reply from two models
+          lastError = (e as Error).message;
           // Insert the notice above the (still empty) reply line that deltas fill.
           const note: Line = { role: 'system', text: tr('Cloud unavailable, using local model ({error}).', { error: (e as Error).message }) };
           setLog((l) => [...l.slice(0, -1), note, l[l.length - 1]]);
@@ -1312,12 +1326,20 @@ export function UltronPage() {
       if (alone.length && !full)
         setLog((l) => [...l.slice(0, -1), { role: 'system', text: [...new Set(reasons)].join(' ') }, l[l.length - 1]]);
       if (!full && runId === runIdRef.current) {
-        // An empty answer means the server heard Ultron's own voice (from this or the
-        // desktop app) and dropped it: take the misheard line back out, quietly.
-        // (Real failures never come back empty: they say sorry or use the local model.)
         historyRef.current.pop();
         if (!isSynced()) setLog((l) => l.slice(0, -1)); // standalone: keep the note saying why
-        else setLog((l) => [...l.slice(0, -2), { role: 'system', text: tr('Ignored “{said}” (my own voice).', { said: text }) }]);
+        else if (emptyResponse) {
+          // The server heard Ultron's own voice (from this or the desktop app) and
+          // dropped it: take the misheard line back out, quietly.
+          setLog((l) => [...l.slice(0, -2), { role: 'system', text: tr('Ignored “{said}” (my own voice).', { said: text }) }]);
+        } else {
+          // Nothing answered: say so plainly instead of blaming an echo.
+          const reason = lastError ? ` (${lastError})` : '';
+          setLog((l) => [
+            ...l.slice(0, -1),
+            { role: 'system', text: tr('No answer: the brain and its backups all failed{reason}. See desktop-services.log.', { reason }) },
+          ]);
+        }
       }
       speak(pending);
       await playing;
@@ -1652,7 +1674,7 @@ export function UltronPage() {
 
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 1000);
-    if (typeof speechSynthesis === 'undefined') return () => clearInterval(id); // Android WebView
+    if (!HAS_BROWSER_VOICE) return () => clearInterval(id);
     const loadVoices = () => setVoices(speechSynthesis.getVoices());
     loadVoices();
     speechSynthesis.addEventListener('voiceschanged', loadVoices);
@@ -2441,7 +2463,7 @@ export function UltronPage() {
               <Tip text={tr('How Ultron sounds. Ultron is the deep metallic voice, browser is instant neural voices, Kokoro is local (~3 s per sentence, private).')}>
                 <select value={settings.engine} onChange={(e) => update({ engine: e.target.value as Settings['engine'] })}>
                   <option value="ultron">{tr('Ultron (deep, metallic)')}</option>
-                  <option value="browser">{tr('Instant (browser neural voices)')}</option>
+                  {HAS_BROWSER_VOICE && <option value="browser">{tr('Instant (browser neural voices)')}</option>}
                   <option value="kokoro">{tr('Kokoro (local, ~3 s per sentence)')}</option>
                 </select>
               </Tip>

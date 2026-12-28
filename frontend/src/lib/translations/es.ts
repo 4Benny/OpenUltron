@@ -33,6 +33,7 @@ export const es: Dictionary = {
   'Ignored “{said}” (my own voice).': 'Ignoré “{said}” (era mi propia voz).',
   'Ignored “{said}” ({why}).': 'Ignoré “{said}” ({why}).',
   'Ignored “{said}” (not your voice).': 'Ignoré “{said}” (no es tu voz).',
+  'No answer: the brain and its backups all failed{reason}. See desktop-services.log.': 'Sin respuesta: el cerebro y sus respaldos fallaron{reason}. Mira desktop-services.log.',
   "Didn't act on “{said}”: too short to tell it's you. Say a bit more, like “yes, please, Ultron” or “no, cancel that”, or type it.":
     'No hice caso a “{said}”: es muy corto para saber si eres tú. Di algo más largo, como “sí, por favor, Ultron” o “no, cancela eso”, o escríbelo.',
   'sounded like noise': 'sonó a ruido',
