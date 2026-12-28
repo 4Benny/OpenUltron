@@ -6,6 +6,16 @@ export type Notes = { version: string; items: [title: string, text: string][] };
 
 export const NOTES: Notes[] = [
   {
+    version: '1.0.8',
+    items: [
+      ['Speak Spanish', 'Choose Español in Settings, Voice and language, and Ultron listens and answers in Spanish. Say “yes” and “no” in English for now.'],
+      ['Opening and holiday hours', 'Ask when a shop or place is open. Ultron looks it up on the web.'],
+      ['Gemma download', 'When the download is waiting for Wi-Fi, Ultron says so.'],
+      ['Pilot', 'Ultron notices by itself that you switched Pilot on in Android.'],
+      ['Clearer errors', 'When an AI provider doesn’t answer, Ultron says why.'],
+    ],
+  },
+  {
     version: '1.0.7',
     items: [
       ['Routines', 'One phrase does several things. Say “When I say movie time, volume 40 and open Netflix”. Then just say “Movie time”.'],
