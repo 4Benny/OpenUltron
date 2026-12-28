@@ -259,12 +259,15 @@ def pop_events() -> list[dict[str, Any]]:
 
 
 def _parse_when(at: str | None, in_minutes: Any) -> datetime | None:
+    raw = str(at or "").strip().replace("T", " ")
     if in_minutes not in (None, ""):
         try:
-            return datetime.now() + timedelta(minutes=float(in_minutes))
+            minutes = float(in_minutes)
         except (TypeError, ValueError):
             return None
-    raw = str(at or "").strip().replace("T", " ")
+        # Some models fill in both; a 0 next to a time only means "not used".
+        if minutes or not raw:
+            return datetime.now() + timedelta(minutes=minutes)
     for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%H:%M"):
         try:
             when = datetime.strptime(raw[:19], fmt)
@@ -716,7 +719,9 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         }
 
     if name == "cancel_reminder":
-        key = str(args.get("id_or_text", "")).strip()
+        key = str(args.get("id_or_text") or "").strip()
+        if not key:  # it would match every reminder
+            return "Say which reminder to cancel: its id or words from it."
         with _lock, db() as con:
             if key.isdigit():
                 n = con.execute(

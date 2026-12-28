@@ -33,7 +33,13 @@ from pydantic import BaseModel, Field
 
 from ultron import languages
 from ultron.engine.openai_compat_engines import normalize_openai_base_url
-from ultron.first_run import has_model, key_refused, ollama_host, ollama_models
+from ultron.first_run import (
+    SETUP_HINT,
+    has_model,
+    key_refused,
+    ollama_host,
+    ollama_models,
+)
 from ultron.server.cloud_router import _int_env
 from ultron.server.ultron_safety import log_action, recent_actions, redact
 
@@ -77,6 +83,24 @@ PROVIDERS = {  # name: (OpenAI-compatible base URL, key name, default model)
     ),
     "custom": ("", "ULTRON_API_KEY", ""),  # any other: set ULTRON_API_BASE too
 }
+
+
+# Asked with the same key when the default model is busy, over its limit or silent.
+# The Android app does the same (#312).
+SPARE_MODELS = {"gemini-3.8-flash": "gemini-3.5-flash-lite"}
+
+
+def _spare_model(url: str, model_id: str, exc: Exception) -> str:
+    """Google's lighter model when this one can't answer right now, else ""."""
+    if urlparse(url).hostname != "generativelanguage.googleapis.com":
+        return ""
+    if isinstance(exc, httpx.HTTPStatusError):
+        busy = exc.response.status_code in (429, 500, 502, 503, 504)
+    else:
+        busy = isinstance(
+            exc, (httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError)
+        )
+    return SPARE_MODELS.get(model_id, "") if busy else ""
 
 
 def _accepts_reasoning_effort(url: str, headers: dict[str, str]) -> bool:
@@ -321,7 +345,10 @@ def _preview(msg: email.message.Message, limit: int = 300) -> str:
     for part in msg.walk() if msg.is_multipart() else [msg]:
         if part.get_content_type() == "text/plain" and not part.get_filename():
             raw = part.get_payload(decode=True) or b""
-            body = raw.decode(part.get_content_charset() or "utf-8", "replace")
+            try:
+                body = raw.decode(part.get_content_charset() or "utf-8", "replace")
+            except (LookupError, ValueError):  # a charset Python can't decode
+                body = raw.decode("utf-8", "replace")
             return re.sub(r"\s+", " ", body).strip()[:limit]
     return ""
 
@@ -840,13 +867,29 @@ def _local_too_slow() -> _NoBrain:
     )
 
 
+def _local_off() -> _NoBrain:
+    return _NoBrain(
+        f"My offline model ({LOCAL_MODEL}) can't answer: Ollama isn't running."
+    )
+
+
 def _check_local(r: httpx.Response) -> None:
-    """raise_for_status, but a missing model (Ollama's 404) says how to get it."""
+    """raise_for_status, in words for the user: a missing model (Ollama's 404) says
+    how to get it, and one too big for this PC says so."""
     try:
         r.raise_for_status()
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code != 404:
-            raise
+            said = r.read().decode(errors="replace")
+            logger.warning("Ollama, %s: %s", LOCAL_MODEL, redact(said[:400]))
+            why = (
+                "it needs more memory than is free."
+                if "memory" in said
+                else f"Ollama gave error {exc.response.status_code}."
+            )
+            raise _NoBrain(
+                f"My offline model ({LOCAL_MODEL}) can't answer: {why}"
+            ) from exc
         raise _NoLocalModel(
             f"My offline model isn't installed. Run: ollama pull {LOCAL_MODEL}"
         ) from exc
@@ -862,6 +905,8 @@ def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
         )
     except httpx.ReadTimeout as exc:
         raise _local_too_slow() from exc
+    except _UNREACHABLE as exc:
+        raise _local_off() from exc
     _check_local(r)
     _BRAIN.update(model=LOCAL_MODEL, ms=int((time.time() - t) * 1000))
     content = (r.json().get("message") or {}).get("content") or ""
@@ -902,15 +947,21 @@ def _local_stream(messages: list[dict[str, Any]]):
         if marked:  # part of the answer is out already
             raise
         raise _local_too_slow() from exc
+    except _NoBrain:
+        raise
+    except _UNREACHABLE as exc:
+        raise _local_off() from exc
     if not marked:
         _BRAIN.update(model=LOCAL_MODEL, ms=int((time.time() - t) * 1000))
     return {"role": "assistant", "content": content}
 
 
-def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
+def _chat(
+    messages: list[dict[str, Any]], tools: bool, ask: str = CLOUD_MODEL
+) -> dict[str, Any]:
     """One non-streamed completion: cloud combo first, local model as backup."""
     global _OMNIROUTE_DOWN_UNTIL
-    url, headers, model = _endpoint(CLOUD_MODEL)
+    url, headers, model = _endpoint(ask)
     if _skip_dead_omniroute(url, headers):
         _say_route("local", "cloud refused a moment ago; not asking it again yet")
         return _local(messages)
@@ -942,6 +993,9 @@ def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
             and isinstance(exc, _UNREACHABLE)
         ):
             _OMNIROUTE_DOWN_UNTIL = time.monotonic() + 30.0
+        if other := _spare_model(url, model, exc):
+            logger.warning("%s failed (%s); asking %s", model, exc, other)
+            return _chat(messages, tools, other)
         _say_route("local", f"cloud failed ({exc}); {LOCAL_MODEL} without tools")
         return _local(messages)
 
@@ -997,8 +1051,11 @@ def _provider_label() -> str:
     return name
 
 
-def _why_no_brain(exc: Exception, headers: dict[str, str]) -> str:
-    """What the user can do about a cloud failure, with nothing from the key in it."""
+def _why_no_brain(
+    exc: Exception, headers: dict[str, str], local: Exception | None = None
+) -> str:
+    """What the user can do about a cloud failure, with nothing from the key in it.
+    local: how the offline model failed after it, told when OmniRoute isn't there."""
     who = _provider_label()
     status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else 0
     if headers.get("Authorization", "").strip() == "Bearer":
@@ -1019,8 +1076,10 @@ def _why_no_brain(exc: Exception, headers: dict[str, str]) -> str:
         # A fresh OmniRoute answers 400: it doesn't know "ultron-free" yet.
         problem = "may have no AI set up yet" if status else "isn't running"
         return (
-            f"OmniRoute, which connects me to an AI, {problem}. To pick an AI with a "
-            "free key instead, close me and run Start Ultron.cmd --setup."
+            f"OmniRoute, which connects me to an AI, {problem}. "
+            + (f"{local} " if isinstance(local, _NoBrain) else "")
+            + "To pick an AI with a free key instead, close me and run this in my "
+            f"folder: {SETUP_HINT}"
         )
     why = ""
     if status:
@@ -1042,11 +1101,13 @@ def _chat_stream(  # -> Generator[str, None, dict]
     effort: str | None = None,
     waits: tuple[int, ...] = (1, 2),
     local_down: bool = False,
+    spare: bool = False,
 ):
     """Streamed completion with tools: yields text deltas, returns the full
     message (content + tool_calls). The combo, then the local model, if it fails first.
     A busy provider is asked again, after each of `waits` seconds, only when neither
-    answers: silence is worse than a backup model."""
+    answers: silence is worse than a backup model. `spare`: `model` is already the
+    provider's lighter one (SPARE_MODELS)."""
     global _OMNIROUTE_DOWN_UNTIL
     url, headers, model_id = _endpoint(model)
     if _skip_dead_omniroute(url, headers):
@@ -1128,7 +1189,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
     except Exception as exc:
         if content or calls:
             raise
-        if model != CLOUD_MODEL:
+        if model != CLOUD_MODEL and not spare:
             _say_route("cloud", f"{model} failed ({exc}); asking {CLOUD_MODEL}")
             return (
                 yield from _chat_stream(
@@ -1141,6 +1202,20 @@ def _chat_stream(  # -> Generator[str, None, dict]
             and isinstance(exc, _UNREACHABLE)
         ):
             _OMNIROUTE_DOWN_UNTIL = time.monotonic() + 30.0
+        if other := _spare_model(url, model_id, exc):
+            logger.warning("%s failed (%s); asking %s", model_id, exc, other)
+            return (
+                yield from _chat_stream(
+                    _unsigned(messages),
+                    own_browser,
+                    other,
+                    effort,
+                    waits,
+                    local_down,
+                    spare=True,
+                )
+            )
+        local_exc = None
         if not local_down:
             _say_route("local", f"cloud failed ({exc}); {LOCAL_MODEL} without tools")
             try:
@@ -1155,7 +1230,8 @@ def _chat_stream(  # -> Generator[str, None, dict]
                     exc, _UNREACHABLE
                 ):
                     raise
-            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.HTTPStatusError):
+            except _NoBrain as failed:
+                local_exc = failed
                 _say_route(
                     "none",
                     f"cloud failed ({exc}) and local {LOCAL_MODEL} didn't answer",
@@ -1170,10 +1246,16 @@ def _chat_stream(  # -> Generator[str, None, dict]
             time.sleep(waits[0])
             return (
                 yield from _chat_stream(
-                    messages, own_browser, model, effort, waits[1:], local_down=True
+                    messages,
+                    own_browser,
+                    model,
+                    effort,
+                    waits[1:],
+                    local_down=True,
+                    spare=spare,
                 )
             )
-        raise _NoBrain(_why_no_brain(exc, headers)) from exc
+        raise _NoBrain(_why_no_brain(exc, headers, local_exc)) from exc
     return {
         "role": "assistant",
         "content": content,
@@ -2626,39 +2708,39 @@ def _explain_brain_error(exc: Exception) -> dict[str, Any]:
         "Sorry, something went wrong there. The details are in the error report "
         "and in desktop-services.log."
     )
-    steps = ["ultron doctor --try", "Desktop Services log: desktop-services.log"]
+    steps = ["uv run ultron doctor --try", "Desktop Services log: desktop-services.log"]
     if isinstance(exc, _NoBrain):
         cause = "no-brain"
         message = str(exc)
-        steps = ["Start Ultron.cmd --setup", "ultron doctor"]
+        steps = [SETUP_HINT, "uv run ultron doctor"]
     elif status in (401, 403):
         cause = "auth"
         message = (
             "My AI provider didn't accept the key. Check it in cloud-keys.env "
             "and restart me."
         )
-        steps = ["Start Ultron.cmd --setup", "ultron doctor"]
+        steps = [SETUP_HINT, "uv run ultron doctor"]
     elif status == 429:
         cause = "rate-limit"
         message = (
             "I've reached my AI provider's usage limit. Wait a few minutes, then "
             "try again."
         )
-        steps = ["Wait a few minutes, then try again", "ultron doctor --try"]
+        steps = ["Wait a few minutes, then try again", "uv run ultron doctor --try"]
     elif status == 404:
         cause = "not-found"
         message = (
             f"My AI provider doesn't have the model I'm set to use ({model}). "
             "Check ULTRON_BRAIN_MODEL and ULTRON_API_BASE in cloud-keys.env."
         )
-        steps = ["Start Ultron.cmd --setup", "ultron doctor"]
+        steps = [SETUP_HINT, "uv run ultron doctor"]
     elif status >= 500:
         cause = "overloaded"
         message = (
             f"My AI provider is overloaded right now (HTTP {status}). Try again in "
             "a moment."
         )
-        steps = ["Wait a moment, then try again", "ultron doctor"]
+        steps = ["Wait a moment, then try again", "uv run ultron doctor"]
     elif isinstance(exc, httpx.InvalidURL):
         cause = "bad-url"
         message = (
@@ -2667,7 +2749,7 @@ def _explain_brain_error(exc: Exception) -> dict[str, Any]:
         )
         steps = [
             "Set OLLAMA_HOST=http://localhost:11434 in ~/.openjarvis/cloud-keys.env",
-            "ultron doctor",
+            "uv run ultron doctor",
         ]
     elif isinstance(exc, (*_UNREACHABLE, TimeoutError)):
         cause = "connection"
@@ -2677,7 +2759,10 @@ def _explain_brain_error(exc: Exception) -> dict[str, Any]:
             f"I can't reach my AI brain ({provider}). Check the network, or start "
             f"Ollama at {LOCAL_URL} to use the offline model."
         )
-        steps = ["ultron doctor --try", f"Check Ollama is running at {LOCAL_URL}"]
+        steps = [
+            "uv run ultron doctor --try",
+            f"Check Ollama is running at {LOCAL_URL}",
+        ]
     return {
         "cause": cause,
         "message": message,

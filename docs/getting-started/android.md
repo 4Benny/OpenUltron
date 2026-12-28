@@ -184,6 +184,7 @@ With an AI, you can also ask:
 | You want to | Say |
 |---|---|
 | Look something up | "Weather in Pune", "What's in the news?", "Who won the match?" |
+| Start your day | "Morning brief for Pune", then just "Morning brief" |
 | Remember something | "Remember that I park on level 3" |
 | Get it back, or delete it | "Where did I park?", "Forget where I park" |
 
@@ -220,7 +221,7 @@ Ultron never learns passwords, codes or card numbers.
 
 ## Change the voice and look
 
-- **Voice, speed and language:** Settings > Voice and language. You can speak English, Hindi or Brazilian Portuguese.
+- **Voice, speed and language:** Settings > Voice and language. You can speak English, Hindi, Brazilian Portuguese or Spanish. In Spanish, "yes", "no", "remember", "forget" and "remind me" still have to be in English. Linked to your PC? Set the voice engine to **Phone voice**, because the PC's voices read Spanish with an English accent.
 - **Short or detailed answers, and what Ultron calls you:** Settings > Conversation.
 - **Orb or humanoid, and the colour:** Settings > Look and theme. You can also say "Humanoid mode" or "Orb mode".
 
@@ -248,6 +249,7 @@ Ultron never learns passwords, codes or card numbers.
 | Ultron doesn't hear you | Phone Settings > Apps > Ultron > Permissions: allow the microphone. |
 | Your key isn't accepted | Create a new key and copy all of it. |
 | The AI is busy, or you reached its limit | Wait a moment, or add a second free key. |
+| Gemma's download stays at 0% | It needs Wi‑Fi that your phone counts as unmetered. In the phone's Wi‑Fi settings, tap your network and set it to **Unmetered** (also called "Not metered"). A hotspot from another phone usually counts as metered. |
 | Gemma is slow or closes | Your phone may have too little memory. Use a free AI key instead. |
 | Pilot's switch is grey, or "Restricted setting" | Do part 2 of [step 4](#4-switch-on-pilot). |
 | Pilot is on, but Android says it's malfunctioning, or Ultron still asks you to allow it | Switch **Ultron Pilot** off and on again in the Accessibility settings. |
