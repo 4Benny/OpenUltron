@@ -1076,9 +1076,10 @@ def _why_no_brain(
         # A fresh OmniRoute answers 400: it doesn't know "ultron-free" yet.
         problem = "may have no AI set up yet" if status else "isn't running"
         return (
-            f"OmniRoute, which connects me to an AI, {problem}. To pick an AI with a "
-            f"free key instead, close me and run {SETUP_HINT}."
-            + (f" {local}" if isinstance(local, _NoBrain) else "")
+            f"OmniRoute, which connects me to an AI, {problem}. "
+            + (f"{local} " if isinstance(local, _NoBrain) else "")
+            + "To pick an AI with a free key instead, close me and run this in my "
+            f"folder: {SETUP_HINT}"
         )
     why = ""
     if status:
@@ -2707,39 +2708,39 @@ def _explain_brain_error(exc: Exception) -> dict[str, Any]:
         "Sorry, something went wrong there. The details are in the error report "
         "and in desktop-services.log."
     )
-    steps = ["ultron doctor --try", "Desktop Services log: desktop-services.log"]
+    steps = ["uv run ultron doctor --try", "Desktop Services log: desktop-services.log"]
     if isinstance(exc, _NoBrain):
         cause = "no-brain"
         message = str(exc)
-        steps = [SETUP_HINT, "ultron doctor"]
+        steps = [SETUP_HINT, "uv run ultron doctor"]
     elif status in (401, 403):
         cause = "auth"
         message = (
             "My AI provider didn't accept the key. Check it in cloud-keys.env "
             "and restart me."
         )
-        steps = [SETUP_HINT, "ultron doctor"]
+        steps = [SETUP_HINT, "uv run ultron doctor"]
     elif status == 429:
         cause = "rate-limit"
         message = (
             "I've reached my AI provider's usage limit. Wait a few minutes, then "
             "try again."
         )
-        steps = ["Wait a few minutes, then try again", "ultron doctor --try"]
+        steps = ["Wait a few minutes, then try again", "uv run ultron doctor --try"]
     elif status == 404:
         cause = "not-found"
         message = (
             f"My AI provider doesn't have the model I'm set to use ({model}). "
             "Check ULTRON_BRAIN_MODEL and ULTRON_API_BASE in cloud-keys.env."
         )
-        steps = [SETUP_HINT, "ultron doctor"]
+        steps = [SETUP_HINT, "uv run ultron doctor"]
     elif status >= 500:
         cause = "overloaded"
         message = (
             f"My AI provider is overloaded right now (HTTP {status}). Try again in "
             "a moment."
         )
-        steps = ["Wait a moment, then try again", "ultron doctor"]
+        steps = ["Wait a moment, then try again", "uv run ultron doctor"]
     elif isinstance(exc, httpx.InvalidURL):
         cause = "bad-url"
         message = (
@@ -2748,7 +2749,7 @@ def _explain_brain_error(exc: Exception) -> dict[str, Any]:
         )
         steps = [
             "Set OLLAMA_HOST=http://localhost:11434 in ~/.openjarvis/cloud-keys.env",
-            "ultron doctor",
+            "uv run ultron doctor",
         ]
     elif isinstance(exc, (*_UNREACHABLE, TimeoutError)):
         cause = "connection"
@@ -2758,7 +2759,10 @@ def _explain_brain_error(exc: Exception) -> dict[str, Any]:
             f"I can't reach my AI brain ({provider}). Check the network, or start "
             f"Ollama at {LOCAL_URL} to use the offline model."
         )
-        steps = ["ultron doctor --try", f"Check Ollama is running at {LOCAL_URL}"]
+        steps = [
+            "uv run ultron doctor --try",
+            f"Check Ollama is running at {LOCAL_URL}",
+        ]
     return {
         "cause": cause,
         "message": message,
