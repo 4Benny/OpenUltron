@@ -867,11 +867,17 @@ def _skip_dead_omniroute(url: str, headers: dict[str, str]) -> bool:
 
 
 class _NoBrain(httpx.ConnectError):
-    """Neither the cloud nor the local model answered; the text is for the user."""
+    """Neither the cloud nor the local model answered; the text is for the user.
+
+    setup: only the setup command fixes it, so a bug report would not help."""
+
+    setup = False
 
 
 class _NoLocalModel(_NoBrain):
     """Ollama is running, but LOCAL_MODEL was never pulled."""
+
+    setup = True
 
 
 class EmptyAnswer(Exception):
@@ -1146,6 +1152,24 @@ def _why_no_brain(
     )
 
 
+def _no_brain(
+    exc: Exception, headers: dict[str, str], local: Exception | None = None
+) -> _NoBrain:
+    """The _NoBrain for a cloud failure, marked when only setup can fix it: no key,
+    a refused key, or an OmniRoute with no AI set up (see _why_no_brain)."""
+    status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else 0
+    out = _NoBrain(_why_no_brain(exc, headers, local))
+    out.setup = (
+        headers.get("Authorization", "").strip() == "Bearer"
+        or bool(status and key_refused(exc.response))
+        or (
+            _provider_label() == "OmniRoute"
+            and (status in (400, 404) or isinstance(exc, _UNREACHABLE))
+        )
+    )
+    return out
+
+
 def _chat_stream(  # -> Generator[str, None, dict]
     messages: list[dict[str, Any]],
     own_browser: bool = True,
@@ -1319,7 +1343,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
                     spare=spare,
                 )
             )
-        raise _NoBrain(_why_no_brain(exc, headers, local_exc)) from exc
+        raise _no_brain(exc, headers, local_exc) from exc
     return {
         "role": "assistant",
         "content": content,
@@ -2785,11 +2809,11 @@ def _explain_brain_error(exc: Exception) -> dict[str, Any]:
     )
     steps = ["uv run ultron doctor --try", "Desktop Services log: desktop-services.log"]
     if isinstance(exc, _NoBrain):
-        cause = "no-brain"
+        cause = "setup" if exc.setup else "no-brain"
         message = str(exc)
         steps = [SETUP_HINT, "uv run ultron doctor"]
     elif status in (401, 403):
-        cause = "auth"
+        cause = "setup"
         message = (
             "My AI provider didn't accept the key. Check it in cloud-keys.env "
             "and restart me."
