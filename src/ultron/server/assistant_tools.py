@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import threading
 import time
+import unicodedata
 import webbrowser
 from collections import deque
 from datetime import date, datetime, timedelta
@@ -132,8 +133,10 @@ TOOLS = [
     ),
     _fn(
         "read_screen",
-        "Look at the user's screen (local vision model, private) and answer a question about it.",
-        {"question": _S},
+        "Look at the user's screen (local vision model, private) and answer a question about it. "
+        "Set monitor only when the user names one: 1 = main screen, then 2, 3 for the "
+        "others from left to right.",
+        {"question": _S, "monitor": _I},
     ),
     _fn(
         "media_control",
@@ -201,6 +204,34 @@ def memory_facts(limit: int = 40) -> list[str]:
         ]
 
 
+# Thai, Lao, Burmese, Khmer, Japanese and Chinese put no spaces between words.
+_NO_SPACES = re.compile(
+    "[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff]"
+)
+
+
+def _same_word(a: str, b: str) -> bool:
+    """Whether two neighbouring characters belong to one word. Marks count, as
+    Hindi vowel signs are marks (and not ``\\w``)."""
+    return all(
+        unicodedata.category(c)[0] in "LMN" and not _NO_SPACES.match(c) for c in (a, b)
+    )
+
+
+def _mentions(text: str, words: str) -> bool:
+    """Whether *text* has *words* as whole words: "cat" is not in "medication"."""
+    text, words = text.casefold(), words.casefold()
+    at = text.find(words)
+    while at >= 0:
+        end = at + len(words)
+        if not (at > 0 and _same_word(text[at - 1], words[0])) and not (
+            end < len(text) and _same_word(words[-1], text[end])
+        ):
+            return True
+        at = text.find(words, at + 1)
+    return False
+
+
 # -- reminders + events ----------------------------------------------------------
 # Events (fired reminders, the morning brief) wait here until the HUD or the
 # desktop app picks them up to speak them; Telegram gets them immediately.
@@ -257,12 +288,15 @@ def pop_events() -> list[dict[str, Any]]:
 
 
 def _parse_when(at: str | None, in_minutes: Any) -> datetime | None:
+    raw = str(at or "").strip().replace("T", " ")
     if in_minutes not in (None, ""):
         try:
-            return datetime.now() + timedelta(minutes=float(in_minutes))
+            minutes = float(in_minutes)
         except (TypeError, ValueError):
             return None
-    raw = str(at or "").strip().replace("T", " ")
+        # Some models fill in both; a 0 next to a time only means "not used".
+        if minutes or not raw:
+            return datetime.now() + timedelta(minutes=minutes)
     for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%H:%M"):
         try:
             when = datetime.strptime(raw[:19], fmt)
@@ -441,10 +475,47 @@ def calendar_events(day: str | None = "today", days: int = 1) -> list[dict[str, 
 # -- screen ------------------------------------------------------------------------
 
 
-def read_screen(question: str) -> str:
+def _monitors() -> list[tuple[int, int, int, int]]:
+    """Each monitor's box on the desktop: the main one first, then left to right."""
+    from ctypes import wintypes
+
+    boxes: list[tuple[int, int, int, int]] = []
+
+    @ctypes.WINFUNCTYPE(
+        wintypes.BOOL,
+        wintypes.HMONITOR,
+        wintypes.HDC,
+        ctypes.POINTER(wintypes.RECT),
+        wintypes.LPARAM,
+    )
+    def add(_monitor, _dc, rect, _data):
+        r = rect.contents
+        boxes.append((r.left, r.top, r.right, r.bottom))
+        return True
+
+    user32 = ctypes.windll.user32
+    aware = user32.SetThreadDpiAwarenessContext
+    aware.argtypes, aware.restype = [ctypes.c_void_p], ctypes.c_void_p
+    # real pixels, as ImageGrab uses; a scaled screen would give a wrong box otherwise
+    before = aware(ctypes.c_void_p(-4))
+    try:
+        user32.EnumDisplayMonitors(None, None, add, 0)
+    finally:
+        aware(before)
+    # Windows puts the main monitor's corner at 0, 0
+    return sorted(boxes, key=lambda b: (b[:2] != (0, 0), b))
+
+
+def read_screen(question: str, monitor: int = 0) -> str:
     from PIL import ImageGrab
 
-    img = ImageGrab.grab()
+    if monitor:
+        boxes = _monitors()
+        if not 1 <= monitor <= len(boxes):
+            return f"There is no monitor {monitor}; {len(boxes)} connected."
+        img = ImageGrab.grab(bbox=boxes[monitor - 1], all_screens=True)
+    else:
+        img = ImageGrab.grab()
     # ponytail: 896 px reads ~5 s warm on a GTX 1650 (1280 px: ~9 s); first use adds model load time.
     img.thumbnail((896, 896))
     buf = io.BytesIO()
@@ -639,11 +710,18 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         words = str(args.get("fact", "")).strip()
         if not words or not _asked(said, rf"\b({languages.phrases('forget')})\b"):
             return "Only forget things when the user asks."
+        if not any(c.isalnum() for c in words):  # "." is in most facts
+            return "Say what to forget: words from the remembered fact."
         with _lock, db() as con:
-            n = con.execute(
-                "DELETE FROM memory WHERE fact LIKE ?", (f"%{words}%",)
-            ).rowcount
-        return f"Forgot {n} thing(s)." if n else "I had nothing like that saved."
+            gone = [
+                (i, fact)
+                for i, fact in con.execute("SELECT id, fact FROM memory ORDER BY id")
+                if _mentions(fact, words)
+            ]
+            con.executemany("DELETE FROM memory WHERE id=?", [(i,) for i, _ in gone])
+        if not gone:
+            return "I had nothing like that saved."
+        return "Forgot: " + "; ".join(fact for _, fact in gone)  # so a slip is noticed
 
     if name == "recall":
         return {"remembered": memory_facts(200)}
@@ -677,7 +755,9 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         }
 
     if name == "cancel_reminder":
-        key = str(args.get("id_or_text", "")).strip()
+        key = str(args.get("id_or_text") or "").strip()
+        if not key:  # it would match every reminder
+            return "Say which reminder to cancel: its id or words from it."
         with _lock, db() as con:
             if key.isdigit():
                 n = con.execute(
@@ -750,7 +830,9 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             return "Only look at the screen when the user asks about their screen."
         # The local model's answer goes straight to the user; the cloud model never sees it.
         return {
-            "final": read_screen(str(args.get("question", "")))
+            "final": read_screen(
+                str(args.get("question", "")), int(args.get("monitor") or 0)
+            )
             or "I couldn't make out the screen."
         }
 
