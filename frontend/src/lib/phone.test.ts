@@ -24,6 +24,13 @@ describe('cameraCommand', () => {
 });
 
 describe('lookCommand', () => {
+  it.each(['I need a human version of this email', 'rewrite this paragraph as a human version'])('leaves %s to the AI', (said) => {
+    expect(lookCommand(said)).toBeNull();
+  });
+  it('still hears human version as a look', () => {
+    expect(lookCommand('switch to the human version')).toBe('humanoid');
+  });
+
   it.each([
     ['Switch to humanoid.', 'humanoid'],
     ['Ultron, can you switch to your humanoid form?', 'humanoid'],
