@@ -154,6 +154,28 @@ def test_a_local_model_that_runs_out_of_time_counts_as_no_answer(cloud):
     assert "can't reach my AI brain" in _ask()
 
 
+@pytest.mark.parametrize("local", [httpx.ReadTimeout("x"), httpx.ConnectError("x")])
+def test_every_failure_without_an_ai_offers_the_setup(monkeypatch, local):
+    """Also while OmniRoute is skipped, for 30 s after it didn't answer (#509)."""
+    monkeypatch.delenv("ULTRON_PROVIDER", raising=False)
+    asked = []
+
+    def fail(method, url, **kw):
+        asked.append(url)
+        raise local if url.endswith("/api/chat") else httpx.ConnectError("refused")
+
+    monkeypatch.setattr(ultron_brain.httpx, "stream", fail)
+    monkeypatch.setattr(ultron_brain, "_OMNIROUTE_DOWN_UNTIL", 0.0)
+    said = []
+    for _ in range(2):
+        with pytest.raises(ultron_brain._NoBrain, match="--setup") as err:
+            list(ultron_brain._chat_stream([{"role": "user", "content": "hi"}]))
+        assert err.value.setup and "My offline model" in str(err.value)
+        said.append(str(err.value))
+    assert said[0] == said[1]
+    assert len(asked) == 3  # OmniRoute only the first time
+
+
 def test_the_local_model_says_it_was_too_slow(monkeypatch):
     def slow(*a, **kw):
         raise httpx.ReadTimeout("timed out")

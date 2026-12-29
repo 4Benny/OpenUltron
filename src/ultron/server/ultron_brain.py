@@ -1189,7 +1189,12 @@ def _chat_stream(  # -> Generator[str, None, dict]
     url, headers, model_id = _endpoint(model)
     if _skip_dead_omniroute(url, headers):
         _say_route("local", "cloud refused a moment ago; not asking it again yet")
-        return (yield from _local_stream(messages))
+        try:
+            return (yield from _local_stream(messages))
+        except _NoLocalModel:
+            raise
+        except _NoBrain as exc:  # the same advice as when OmniRoute was asked (#509)
+            raise _no_brain(httpx.ConnectError("not asked"), headers, exc) from exc
     body = {
         "model": model_id,
         "messages": _signed(url, messages),
