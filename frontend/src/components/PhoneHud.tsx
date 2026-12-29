@@ -1,7 +1,8 @@
 import { onBackButtonPress } from '@tauri-apps/api/app';
 import '@fontsource-variable/geist';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowUp, Camera, Crosshair, GraduationCap, MessageSquareText, Mic, Orbit, PersonStanding, Play, Settings2, Square, Trash2, X } from 'lucide-react';
+import { ArrowUp, Camera, Crosshair, GraduationCap, MessageSquareText, Mic, Orbit, Pencil, PersonStanding, Play, Plus, Settings2, Square, Trash2, X } from 'lucide-react';
+import { MAIN, type Chats } from '../lib/chats';
 import { onNativePhone } from '../lib/phone';
 import { allowPilot } from '../lib/pilot';
 import { lessons, unlearn, type Lesson } from '../lib/teach';
@@ -61,9 +62,39 @@ function Lessons({ onRun }: { onRun: (name: string) => void }) {
   );
 }
 
-export function PhoneHud(p: {
-  phase: Phase;
+/** Pick, start, rename and delete a saved chat. */
+export function ChatBar(p: {
   linked: boolean;
+  chats: Chats;
+  onChat: (id: string) => void;
+  onNewChat: () => void;
+  onRenameChat: (id: string, title: string) => void;
+  onDeleteChat: (id: string) => void;
+}) {
+  const { open, list } = p.chats;
+  const title = list.find((c) => c.id === open)?.title || 'New chat';
+  const rename = () => {
+    const name = window.prompt('Name of this chat', title);
+    if (name?.trim()) p.onRenameChat(open, name);
+  };
+  const remove = () => {
+    const pc = open === MAIN && p.linked ? ' Your PC keeps its copy.' : '';
+    if (window.confirm(`Delete “${title}”? This can’t be undone.${pc}`)) p.onDeleteChat(open);
+  };
+  return (
+    <div className="ph-chats">
+      <select value={open} onChange={(e) => p.onChat(e.target.value)} aria-label="Saved chats">
+        {list.map((c) => <option key={c.id} value={c.id}>{c.title || 'New chat'}</option>)}
+      </select>
+      <button className="ph-ico" onClick={rename} aria-label="Rename this chat"><Pencil size={20} /></button>
+      <button className="ph-ico" onClick={remove} aria-label="Delete this chat"><Trash2 size={20} /></button>
+      <button className="ph-ico" onClick={p.onNewChat} aria-label="New chat"><Plus size={22} /></button>
+    </div>
+  );
+}
+
+export function PhoneHud(p: Parameters<typeof ChatBar>[0] & {
+  phase: Phase;
   local: boolean; // Gemma, on this phone, is answering
   log: Line[];
   heard: string;
@@ -198,6 +229,7 @@ export function PhoneHud(p: {
               </div>
               <button className="ph-ico" onClick={() => p.onSheet(null)} aria-label="Close"><X size={22} /></button>
             </header>
+            {p.sheet === 'chat' && <ChatBar {...p} />}
             <div className="ph-body" ref={chatRef} role="tabpanel">
               {p.sheet === 'chat' &&
                 (log.length ? (
@@ -314,6 +346,8 @@ const CSS = `
 .ph-tabs{display:flex;padding:4px;border-radius:28px;background:rgba(255,255,255,.07)}
 .ph-tabs button{min-height:48px;padding:0 17px;border:0;border-radius:24px;background:none;color:var(--muted);font:500 15px "Geist Variable",sans-serif;transition:background .25s,color .25s}
 .ph-tabs button[aria-selected=true],.ph-tabs button[aria-pressed=true]{background:var(--text);color:#1a0505}
+.ph-chats{flex:none;display:flex;align-items:center;gap:4px;padding:0 12px 8px 18px}
+.ph-chats select{flex:1;min-width:0;height:48px;padding:0 14px;border:1px solid var(--edge);border-radius:16px;background:#1d0b0b;color:var(--text);font:400 16px "Geist Variable",sans-serif;text-overflow:ellipsis}
 .ph-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:10px;padding:8px 18px max(env(safe-area-inset-bottom),24px)}
 .ph-msg{flex:none;margin:0;max-width:86%;font-size:16px;line-height:1.5;overflow-wrap:anywhere}
 .ph-msg.ph-user{align-self:flex-end;padding:11px 16px;border-radius:22px 22px 6px 22px;background:color-mix(in srgb,var(--acc) 34%,#1c0808)}

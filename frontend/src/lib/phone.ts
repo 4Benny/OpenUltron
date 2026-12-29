@@ -171,6 +171,9 @@ async function flushQueue(): Promise<void> {
   if (q.length && (await postHistory(q, authHeaders()))) localStorage.removeItem(QUEUE);
 }
 
+/** Forget lines still waiting for the PC (the main chat was deleted). */
+export const dropQueue = (): void => localStorage.removeItem(QUEUE);
+
 /** Store one exchange in the shared history (or queue it until the PC is back). */
 export async function logTurn(user: string, reply: string): Promise<void> {
   const ts = Date.now() / 1000;

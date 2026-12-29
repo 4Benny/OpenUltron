@@ -3,7 +3,8 @@ import type React from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, fetchUltronDiagnostics, synthesizeSpeech, transcribeAudio } from '../lib/api';
-import { cameraCommand, checkLink, fetchHistory, hub, hudListening, isSynced, listenOnce, loadLink, logTurn, LOOK_SAID, askedLook, lookCommand, onNativePhone, onPhone, onWebPhone, saveLink, setupLink, shownLook, speakNative, stopNative, type Cam, type PhoneLink } from '../lib/phone';
+import { cameraCommand, checkLink, dropQueue, fetchHistory, hub, hudListening, isSynced, listenOnce, loadLink, logTurn, LOOK_SAID, askedLook, lookCommand, onNativePhone, onPhone, onWebPhone, saveLink, setupLink, shownLook, speakNative, stopNative, type Cam, type PhoneLink } from '../lib/phone';
+import { deleteChat, MAIN, MAX_LINES, newChat, openChat, readChats, renameChat, saveTurn, setLines, switchChat, type ChatLine, type Chats } from '../lib/chats';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { awake, giveUp, playOut } from '../lib/awake';
 import { isHindi, replyIn, replyLanguage } from '../lib/language';
@@ -373,6 +374,7 @@ export function UltronPage() {
     return () => clearTimeout(quiet);
   }, [flying, phase]);
   const [log, setLog] = useState<Line[]>([]);
+  const [chats, setChats] = useState<Chats>(readChats); // the phone's saved chats
   const [errorReport, setErrorReport] = useState<ErrorReportInput | null>(null);
   // Phone app: 'synced' = the PC answers (its brain, voice, history); else 'standalone'.
   const [link, setLinkState] = useState<'pc' | 'synced' | 'standalone'>(onPhone() ? 'standalone' : 'pc');
@@ -390,17 +392,35 @@ export function UltronPage() {
     setSupKey('');
     return true;
   };
+  /** Change the saved chats, or say why that failed. */
+  const keepChats = useCallback((change: () => Chats): boolean => {
+    try {
+      setChats(change());
+      return true;
+    } catch {
+      setLog((l) => [...l, { role: 'system', text: 'This phone has no room left for chats, so this isn’t saved. Delete an old chat first.' }]);
+      return false;
+    }
+  }, []);
   const relink = useCallback(async () => {
     const ok = await checkLink();
     if (onPhone()) setLinkState(ok ? 'synced' : 'standalone');
     // Shared chat: show where you left off (on the PC or the phone), and remember it.
-    const past = await fetchHistory();
+    let past: (ChatLine & { from?: string })[] = await fetchHistory(onPhone() ? MAX_LINES : undefined);
+    if (onPhone()) {
+      // The main chat follows the shared history; without the PC, or in another chat, what the phone saved.
+      const { clearedAt } = readChats();
+      past = past.filter((e) => e.ts > clearedAt);
+      const now = openChat();
+      if (now.id === MAIN && past.length && (ok || !now.lines.length)) keepChats(() => setLines(MAIN, past.map(({ ts, role, text }) => ({ ts, role, text }))));
+      else past = now.lines;
+    }
     setLog((l) => (l.length ? l : past.map((e) => ({ role: e.role, text: e.text, meta: e.from === 'phone' ? 'phone' : undefined }))));
     const fresh = Number(localStorage.getItem(FRESH_KEY) || 0); // "new conversation"
     if (!historyRef.current.length)
       historyRef.current = past.filter((e) => e.ts > fresh).slice(-10).map((e) => ({ role: e.role === 'ultron' ? 'assistant' : 'user', content: e.text }));
     return ok;
-  }, []);
+  }, [keepChats]);
   useEffect(() => {
     let dead = false;
     void hydrateVault().then(() => {
@@ -717,7 +737,7 @@ export function UltronPage() {
     setPhase(p);
   }, []);
 
-  const say = useCallback((line: Line) => setLog((l) => [...l.slice(-60), line]), []);
+  const say = useCallback((line: Line) => setLog((l) => [...l.slice(onPhone() ? -MAX_LINES : -60), line]), []);
 
   // ---------------------------------------------------------------- recording
   /** The local ears (Whisper): the loop below watches the mic level for a sentence. */
@@ -1106,9 +1126,12 @@ export function UltronPage() {
         return resume();
       }
       if (NEW_CHAT.test(text)) {
+        if (onPhone()) {
+          if (!keepChats(newChat)) return resume();
+          setLog([]);
+        } else localStorage.setItem(FRESH_KEY, String(Date.now() / 1000));
         historyRef.current = [];
         replyRef.current = '';
-        localStorage.setItem(FRESH_KEY, String(Date.now() / 1000));
         say({ role: 'ultron', text: 'Fresh start.' });
         abortRef.current = null;
         return resume();
@@ -1337,6 +1360,7 @@ export function UltronPage() {
         }
       }
       if (image && reasons.length && !loadLink().google) reasons.push('A free Google key helps with photos: Settings, AI and keys.');
+      if (runId !== runIdRef.current) return; // stopped, or another chat was opened
       if (alone.length && !full)
         setLog((l) => [...l.slice(0, -1), { role: 'system', text: [...new Set(reasons)].join(' ') }, l[l.length - 1]]);
       if (!full && runId === runIdRef.current) {
@@ -1355,6 +1379,13 @@ export function UltronPage() {
           ]);
         }
       }
+      // Saved before it is spoken: a reply you stop listening to stays in the chat.
+      if (full && onPhone()) {
+        const chat = readChats().open;
+        const reply = cleanForSpeech(full, s.creator);
+        keepChats(() => saveTurn(chat, text, reply));
+        if (chat === MAIN) void logTurn(text, reply); // the PC shares this one; the others stay on the phone
+      }
       speak(pending);
       await playing;
 
@@ -1363,14 +1394,14 @@ export function UltronPage() {
       orbRef.current.effort = 'easy';
       // History goes back to the cloud, so store it without the creator's name.
       historyRef.current.push({ role: 'assistant', content: cleanForSpeech(full) });
-      if (full) void logTurn(text, cleanForSpeech(full, s.creator)); // PC and phone share it
+      if (full && !onPhone()) void logTurn(text, cleanForSpeech(full, s.creator)); // PC and phone share it
       awakeRef.current = Date.now() + FOLLOW_UP_MS;
       markSpoke();
       setAwakeUntil(awakeRef.current);
       abortRef.current = null;
       resume();
     },
-    [go, orbBeat, playBrowser, playKokoro, relink, resume, say],
+    [go, keepChats, orbBeat, playBrowser, playKokoro, relink, resume, say],
   );
 
   /** Speak a server event (fired reminder, morning brief) without asking the model. */
@@ -1589,6 +1620,19 @@ export function UltronPage() {
     stopEars();
     if (onWebPhone()) wakeSound(); // a typed question may be the first tap: its answer needs sound too
     void respond(t);
+  };
+  /** Open, start or delete a saved chat, and show it with its own context. */
+  const showChat = (change: () => Chats) => {
+    const busy = phaseRef.current === 'thinking' || phaseRef.current === 'speaking';
+    interrupt();
+    if (keepChats(change)) {
+      const { lines } = openChat();
+      setLog(lines.map(({ role, text }) => ({ role, text })));
+      historyRef.current = lines.slice(-10).map((e) => ({ role: e.role === 'ultron' ? 'assistant' : 'user', content: e.text }));
+      replyRef.current = '';
+      setErrorReport(null);
+    }
+    if (busy) resume();
   };
   const sendTyped = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1913,6 +1957,11 @@ export function UltronPage() {
           draft={draft}
           sheet={sheet}
           onSheet={setSheet}
+          chats={chats}
+          onChat={(id) => showChat(() => switchChat(id))}
+          onNewChat={() => (showChat(newChat), setSheet(null))}
+          onRenameChat={(id, title) => keepChats(() => renameChat(id, title))}
+          onDeleteChat={(id) => (id === MAIN && dropQueue(), showChat(() => deleteChat(id)))}
           waking={look === 'humanoid' && !headReady && !vision}
           update={!!updates.update}
           onLook={() => setLook(look === 'orb' ? 'humanoid' : 'orb')}
