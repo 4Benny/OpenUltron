@@ -13,6 +13,7 @@ import email
 import imaplib
 import json
 import logging
+import math
 import os
 import re
 import smtplib
@@ -3483,13 +3484,32 @@ def _history_file():  # noqa: ANN202
     return get_config_dir() / "ultron_history.jsonl"
 
 
-def _history_tail(limit: int) -> list[dict[str, Any]]:
+def _history_lines() -> list[dict[str, Any]]:
+    """Every readable entry in file (= upload) order; a torn line is skipped, not fixed."""
     path = _history_file()
     if not path.exists():
         return []
     # ponytail: reads the whole file; fine for years of chat at a few KB/day.
-    lines = path.read_text(encoding="utf-8").splitlines()[-limit:]
-    return [json.loads(x) for x in lines if x.strip()]
+    out = []
+    for x in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            e = json.loads(x)
+        except ValueError:
+            continue
+        if isinstance(e, dict):
+            out.append(e)
+    return out
+
+
+def _ts(e: dict[str, Any]) -> float:
+    t = e.get("ts")
+    ok = isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t)
+    return float(t) if ok else 0.0
+
+
+def _history_tail(limit: int) -> list[dict[str, Any]]:
+    # A phone's late upload lands after newer PC lines: order by time, then cut.
+    return sorted(_history_lines(), key=_ts)[-limit:]
 
 
 @ultron_router.get("/v1/ultron/history")
@@ -3499,12 +3519,21 @@ def ultron_history(request: Request, limit: int = 60) -> dict[str, Any]:
     return {"entries": _history_tail(max(1, min(limit, 500)))}
 
 
+def _upload_ts(t: Any) -> float:
+    try:
+        t = float(t or time.time())
+    except (TypeError, ValueError):
+        return time.time()
+    return t if math.isfinite(t) else time.time()
+
+
 @ultron_router.post("/v1/ultron/history")
 def ultron_history_add(request: Request, body: dict[str, Any]) -> dict[str, int]:
     """Append chat lines (the PC after each reply, the phone when it reconnects).
     Each line has a client-made id, so a retried upload is not stored twice."""
     _check(request, json_body=True)
-    seen = {e.get("id") for e in _history_tail(2000)}
+    # Last 2000 uploaded (file order), not newest by time: retries repeat recent uploads.
+    seen = {e.get("id") for e in _history_lines()[-2000:]}
     added = []
     for e in (body.get("entries") or [])[:200]:
         if not isinstance(e, dict) or e.get("role") not in ("user", "ultron"):
@@ -3516,7 +3545,7 @@ def ultron_history_add(request: Request, body: dict[str, Any]) -> dict[str, int]
         added.append(
             {
                 "id": eid,
-                "ts": float(e.get("ts") or time.time()),
+                "ts": _upload_ts(e.get("ts")),
                 "role": e["role"],
                 "text": text[:4000],
                 "from": "phone" if e.get("from") == "phone" else "pc",
@@ -3525,7 +3554,15 @@ def ultron_history_add(request: Request, body: dict[str, Any]) -> dict[str, int]
     if added:
         path = _history_file()
         path.parent.mkdir(parents=True, exist_ok=True)
+        # A torn last line has no newline: start on a fresh line.
+        torn = (
+            path.exists()
+            and path.stat().st_size
+            and not path.read_bytes().endswith(b"\n")
+        )
         with path.open("a", encoding="utf-8") as f:
+            if torn:
+                f.write("\n")
             f.writelines(json.dumps(a, ensure_ascii=False) + "\n" for a in added)
     return {"added": len(added)}
 
