@@ -167,8 +167,12 @@ async function postHistory(entries: HistoryEntry[], headers: Record<string, stri
 }
 
 async function flushQueue(): Promise<void> {
-  const q = readQueue();
-  if (q.length && (await postHistory(q, authHeaders()))) localStorage.removeItem(QUEUE);
+  // The PC takes 200 lines at a time and drops the rest.
+  for (let q = readQueue().slice(0, 200); q.length; q = readQueue().slice(0, 200)) {
+    if (!(await postHistory(q, authHeaders()))) return;
+    const sent = new Set(q.map((e) => e.id));
+    localStorage.setItem(QUEUE, JSON.stringify(readQueue().filter((e) => !sent.has(e.id))));
+  }
 }
 
 /** Forget lines still waiting for the PC (the main chat was deleted). */
@@ -191,7 +195,8 @@ export async function fetchHistory(limit = 30): Promise<HistoryEntry[]> {
   if (!isSynced()) return readQueue().slice(-limit);
   try {
     const r = await fetch(`${hub()}/v1/ultron/history?limit=${limit}`, { headers: authHeaders() });
-    return r.ok ? (((await r.json()).entries as HistoryEntry[] | undefined) ?? []) : [];
+    const entries = r.ok ? ((await r.json()).entries as HistoryEntry[] | undefined) : undefined;
+    return entries ? [...entries, ...readQueue()].slice(-limit) : []; // with what still waits for the PC
   } catch {
     return [];
   }

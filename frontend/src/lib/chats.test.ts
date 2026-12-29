@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { deleteChat, MAIN, MAX_LINES, newChat, openChat, readChats, renameChat, saveTurn, setLines, switchChat } from './chats';
+import { conversation, deleteChat, MAIN, MAX_LINES, newChat, openChat, readChats, renameChat, saveTurn, setLines, switchChat } from './chats';
 
 let kept: Map<string, string>;
 beforeEach(() => {
@@ -26,6 +26,19 @@ it('keeps every chat to itself, named after its first question', () => {
   expect(texts()).toEqual(['What is a comet?', 'Ice and dust.', 'How big?', 'A few km.']);
   switchChat(MAIN);
   expect(texts()).toEqual(['Plan my day', 'Done.']);
+});
+
+it('gives every chat its own yes, and the main one the id the PC knows', () => {
+  expect(conversation()).toBe('voice');
+  const { open } = newChat();
+  expect(conversation()).toBe(`voice-${open}`);
+});
+
+it('stays in its chat when another tab opens one', () => {
+  const { open } = newChat();
+  saveTurn(open, 'private', 'ok');
+  kept.set('ultron.phone.chats', JSON.stringify({ ...readChats(), open: MAIN }));
+  expect(readChats().open).toBe(open);
 });
 
 it('drops new chats nobody wrote in', () => {

@@ -11,6 +11,8 @@ export const MAIN = 'main';
 export const MAX_LINES = 400; // per chat, like the queue for the PC
 const KEY = 'ultron.phone.chats';
 
+let here = ''; // the chat this page shows: another browser tab may show another one
+
 export function readChats(): Chats {
   let saved: Partial<Chats> = {};
   try {
@@ -20,7 +22,14 @@ export function readChats(): Chats {
   }
   const list = Array.isArray(saved.list) ? saved.list : [];
   if (!list.some((c) => c.id === MAIN)) list.push({ id: MAIN, title: 'Main chat', lines: [] });
-  return { open: list.some((c) => c.id === saved.open) ? saved.open! : MAIN, list, clearedAt: saved.clearedAt ?? 0 };
+  here = [here, saved.open].find((id) => list.some((c) => c.id === id)) ?? MAIN;
+  return { open: here, list, clearedAt: saved.clearedAt ?? 0 };
+}
+
+/** The PC ties an action that waits for a yes to this: a yes in one chat must not answer another. */
+export function conversation(): string {
+  const { open } = readChats();
+  return open === MAIN ? 'voice' : `voice-${open}`;
 }
 
 export const openChat = (all = readChats()): Chat => all.list.find((c) => c.id === all.open)!;
@@ -28,6 +37,7 @@ export const openChat = (all = readChats()): Chat => all.list.find((c) => c.id =
 /** Throws when the phone's storage is full; what was saved before stays. */
 function write(all: Chats): Chats {
   localStorage.setItem(KEY, JSON.stringify(all));
+  here = all.open;
   return all;
 }
 
