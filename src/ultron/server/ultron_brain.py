@@ -1803,7 +1803,7 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
         re.compile(
             r"(?=.*\b(inside( of)? you|into you|(to|in|for) (yourself|you)|your( own)? code"
             r"|(modify|upgrade|improve) yourself|((the|your|ultron('s)?) )?(desktop app|hud"
-            r"|browser (ui|app|version))|(the|your|ultron('s)?) (ui|interface|app))\b)"
+            r"|browser (ui|app|version))|(your|ultron('s)?) (ui|interface|app))\b)"
             r"(?=.*\b(want|add|build|make|give|implement|feature|change)\b).{10,500}",
             re.I | re.S,
         ),
@@ -1947,11 +1947,15 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
         lambda m: ("read_screen", {"question": "What is on this screen?"}),
     ),
     (
-        # Any short request naming the humanoid look ("change to humanoid", "humanoid version please",
-        # "turn off sentinel", "back to the orb"); questions about it go to the model.
+        # A short request for the humanoid look ("change to humanoid", "humanoid mode", "turn off
+        # sentinel", "back to the orb"); questions and "a human version of this email" go to the model.
         re.compile(
             r"(?!.*\b(what|why|how|who|when|is|are|does|do|can|explain|tell me about)\b)"
-            r"(?=.*\b(sentinel|humanoid|hologram|human (form|version|mode|look|avatar)|orb)\b).{0,70}",
+            r"(?=.*\b(sentinel|humanoid|hologram|orb|human (form|version(?! (of|for)\b)|mode|look|avatar))\b)"
+            r"(?=.*(\b(switch|change|show|turn|go|be|become|back|activate|enable|disable|use|bring|swap|toggle|hide)\b"
+            r"|\b(sentinel|humanoid|hologram|orb) (mode|look|form|version|avatar)\b"
+            r"|\bhuman (mode|look|form|avatar)\b"
+            r"|^\W*((ultron|please) )*(the )?(sentinel|humanoid|hologram|orb)\W*$)).{0,70}",
             re.I,
         ),
         lambda m: (

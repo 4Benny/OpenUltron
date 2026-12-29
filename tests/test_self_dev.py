@@ -215,3 +215,47 @@ def test_a_waiting_job_survives_a_restart(tmp_path, monkeypatch):
     self_dev._job.clear()
     self_dev._load()
     assert not self_dev._job
+
+
+def test_other_apps_and_sentences_do_not_start_self_dev():
+    for said in (
+        "I want to change the app icon on my phone",
+        "Please add a button to the ui of my website",
+        "I want to change the interface of the app I am building",
+    ):
+        assert _route(said) is None, said
+    for said in (
+        "I want to change your app icon",
+        "please add a button to Ultron's ui",
+        "I want to change the desktop app",
+    ):
+        assert _route(said)[0] == "self_dev", said
+
+
+def test_sentinel_look_needs_a_request_for_the_look():
+    for said in (
+        "I need a human version of this email",
+        "send the sentinel report",
+        "show me a human version of this email",
+        "Rewrite this paragraph as a human version",
+        "what is sentinel mode",
+    ):
+        assert _route(said) is None, said
+    for said, on in (
+        ("humanoid mode", True),
+        ("Humanoid mode please", True),
+        ("orb mode", False),
+        ("sentinel mode", True),
+        ("humanoid", True),
+        ("the orb", False),
+        ("back to the orb", False),
+        ("change to humanoid", True),
+        ("switch to humanoid", True),
+        ("change to your human form", True),
+        ("humanoid version please", True),
+        ("turn off sentinel", False),
+        ("show the hologram", True),
+        ("switch to the human version", True),
+        ("human mode", True),
+    ):
+        assert _route(said) == ("sentinel_mode", {"on": on}), said
