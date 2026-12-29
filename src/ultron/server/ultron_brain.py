@@ -859,6 +859,12 @@ def _local_payload(messages: list[dict[str, Any]], *, stream: bool) -> dict[str,
 _UNREACHABLE = (httpx.ConnectError, httpx.ConnectTimeout)
 
 
+def _connect_s(url: str) -> float:
+    """Seconds to wait for a connection: short for OmniRoute on this PC, but a provider
+    on the internet needs longer on a slow line (#528)."""
+    return 2.0 if url.startswith(f"{OMNIROUTE}/") else 10.0
+
+
 def _skip_dead_omniroute(url: str, headers: dict[str, str]) -> bool:
     return (
         not headers
@@ -1027,7 +1033,7 @@ def _chat(
         body["tools"] = _tools()
     try:
         t = time.time()
-        timeout = httpx.Timeout(60, connect=2.0)
+        timeout = httpx.Timeout(60, connect=_connect_s(url))
         r = httpx.post(url, json=body, headers=headers, timeout=timeout)
         if "reasoning_effort" in body and _refuses_reasoning_effort(url, r):
             _mark_reasoning_effort_refused(model)
@@ -1220,7 +1226,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
             json=body,
             headers=headers,
             # a stalled or down model server hands over sooner
-            timeout=httpx.Timeout(60, connect=2.0, read=20),
+            timeout=httpx.Timeout(60, connect=_connect_s(url), read=20),
         ) as r:
             try:
                 r.raise_for_status()
