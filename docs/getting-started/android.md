@@ -177,6 +177,8 @@ These work at once, even without an AI key:
 | Get a reminder | "Remind me to call Mom at 5 pm" |
 | Control music and sound | "Pause", "Next song", "Volume 40" |
 | Use the phone | "Turn on the flashlight", "What's my battery?" |
+| Hear your notifications | "Read my notifications", "Any messages from Ravi?" |
+| Answer a message | "Reply to Ravi that I'm on my way". Ultron asks before it sends |
 | Call someone | "Call" and the number. You press the call button yourself |
 
 With an AI, you can also ask:
@@ -189,6 +191,16 @@ With an AI, you can also ask:
 | Get it back, or delete it | "Where did I park?", "Forget where I park" |
 
 When your PC is linked, it gets the commands. Add "on my phone" to do them on the phone.
+
+## Hear your messages, and answer them
+
+1. Say "Read my notifications". The first time, Ultron opens Android's own page: switch **Ultron** on there, go back and ask again.
+2. Ultron reads the newest five. Say "Any messages from Ravi?" or "Read my WhatsApp messages" to hear only those.
+3. Say "Reply to Ravi that I'm on my way". Ultron repeats the message and the name. Say "Yes" or tap **Send it**, and only then it is sent.
+
+You can answer a message as long as it is still in your notifications. Login codes, and anything from bank and password apps, are never read aloud. Android 15 and newer hide some messages from Ultron, and who sent them: then it tells you which app to open.
+
+If Android says "Restricted setting": open Android's **Settings > Apps > Ultron**, tap the three dots at the top right, then **Allow restricted settings**.
 
 ## Use the camera
 
@@ -231,6 +243,7 @@ Ultron never learns passwords, codes or card numbers.
 - What you ask goes only to the AI you chose. With Gemma it stays on the phone.
 - Web searches go to DuckDuckGo or Wikipedia, news to Google News, and your city to Open-Meteo.
 - Pilot sends the words on your screen to your AI. Card numbers and one-time codes are hidden first.
+- Your notifications are read by the phone itself, only when you ask. No AI sees them and nothing is stored.
 - Speech is turned into text by your phone's own speech service.
 - Your keys are stored encrypted on the phone and go only to their own AI service.
 

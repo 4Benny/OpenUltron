@@ -6,7 +6,7 @@
 
 ### One free, open-source assistant for Windows and Android. Ask it anything out loud, or switch on **Pilot** and it uses the mouse or the touchscreen for you.
 
-> 🎉 **New: Ultron is on your phone.** Ultron for Android 1.0.11 is out as a test version. **[Download the APK and see what's new](https://github.com/codeWithNitish01/OpenUltron/releases/tag/android-v1.0.11-test)**
+> 🎉 **New: Ultron is on your phone.** Ultron for Android 1.0.12 is out as a test version. **[Download the APK and see what's new](https://github.com/codeWithNitish01/OpenUltron/releases/tag/android-v1.0.12-test)**
 
 ### 📖 Setup guides: [💻 PC guide](docs/getting-started/voice-assistant.md) · [📱 Android guide](docs/getting-started/android.md)
 
@@ -22,7 +22,7 @@
 [![Stars](https://img.shields.io/github/stars/codeWithNitish01/OpenUltron?style=social)](https://github.com/codeWithNitish01/OpenUltron/stargazers)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green)](LICENSE)
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6)](#on-your-pc-windows)
-[![Android](https://img.shields.io/badge/Android-test%20version%201.0.11-3DDC84)](#on-your-phone-android)
+[![Android](https://img.shields.io/badge/Android-test%20version%201.0.12-3DDC84)](#on-your-phone-android)
 [![Android downloads](https://img.shields.io/github/downloads/codeWithNitish01/OpenUltron/total?label=Android%20downloads&color=3DDC84)](https://github.com/codeWithNitish01/OpenUltron/releases)
 [![Price](https://img.shields.io/badge/price-%240-brightgreen)](#is-it-really-free)
 
@@ -36,7 +36,7 @@
 
 | 💻 **PC (Windows 10/11)** | 📱 **Phone (Android)** |
 |---|---|
-| 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Node.js 22.22+](https://nodejs.org) | 1. Download [`Ultron-1.0.11-test-arm64.apk`](https://github.com/codeWithNitish01/OpenUltron/releases/tag/android-v1.0.11-test) on your phone |
+| 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Node.js 22.22+](https://nodejs.org) | 1. Download [`Ultron-1.0.12-test-arm64.apk`](https://github.com/codeWithNitish01/OpenUltron/releases/tag/android-v1.0.12-test) on your phone |
 | 2. Clone the repo and [install it](#on-your-pc-windows) | 2. Open it and allow the install |
 | 3. Double-click **`Start Ultron.cmd`** | 3. Pick how it thinks: your PC, a free AI key, or Google Gemma on the phone itself |
 | 4. Say **"Ultron, what's the weather?"** | 4. Tap the orb and ask **"What's the weather in Pune?"** |
@@ -106,6 +106,7 @@ You can use either one alone. If you have both, [link them](#pc-and-phone-togeth
 ### 📱 On the phone
 
 - **Instant commands.** Alarms, timers, reminders, flashlight, volume, battery, music, calls, opening apps and settings pages. They need no AI key, and all but playing a new song work without internet.
+- **Your notifications, read aloud.** *"Any messages from Ravi?"*, then *"Reply to Ravi that I'm on my way."* It asks before it sends, and no AI sees them.
 - **Routines.** *"When I say movie time, volume 40, turn off the flashlight and open Netflix."* Then just say *"Movie time."*
 - **Morning brief.** *"Morning brief"* tells you the day, the weather and the news, with no AI key. Put it in a routine and just say *"Good morning."*
 - **Pilot.** It reads the buttons on the screen, then taps, scrolls and types for you. A **STOP** button stays on top. It refuses banking, payment and password apps, and never types into password boxes.
@@ -167,11 +168,11 @@ Grab a free key at **[build.nvidia.com](https://build.nvidia.com)** (starts with
 
 > **"Ultron, what's the weather?"** … then **"Ultron, pilot mode. Open Calculator and add 12 and 30."**
 
-Pilot looks at up to 8 screens per request. For a long job it stops and asks; say *"keep going"* and it carries on.
+Pilot can look at up to 20 screens per request. For longer jobs, tell it to continue.
 
 ### On your phone (Android)
 
-1. On the phone, download `Ultron-1.0.11-test-arm64.apk` from the [release page](https://github.com/codeWithNitish01/OpenUltron/releases/tag/android-v1.0.11-test), open it and allow the install. It's a test version, so Android will warn you that it isn't from the Play Store.
+1. On the phone, download `Ultron-1.0.12-test-arm64.apk` from the [release page](https://github.com/codeWithNitish01/OpenUltron/releases/tag/android-v1.0.12-test), open it and allow the install. It's a test version, so Android will warn you that it isn't from the Play Store.
 2. Choose how Ultron should think: **Link my PC**, **AI key** (free from OpenRouter, NVIDIA or Google), or **On this phone** (Gemma, best with 6 GB of memory or more). You can add the others later.
 3. Tap the orb and talk, or type. The camera button is on the left.
 4. For Pilot, tap the crosshair and allow **Ultron Pilot** in Android's Accessibility settings. It switches itself off after 5 quiet minutes and when the phone locks.
@@ -190,7 +191,7 @@ The timers, alarms, flashlight and volume work before you add any key. Everythin
 - "What's on my screen" uses a **local** vision model; those screenshots never leave your PC.
 - Vision mode sends one webcam frame per question to a free cloud vision model. It's never saved.
 - When you ask about your mail, calendar or the web, that text goes to the model you chose, like any request.
-- Pilot's driver is a free cloud model by default; you can point `ULTRON_PILOT_MODEL` at another one. Pilot sends the AI the **names** of the buttons on screen. Only to click an icon with no name does it send one picture of that one window to a free cloud vision model, never while a password field is showing, and Ultron doesn't log the picture. That model provider's own policy applies.
+- Pilot's driver is a free cloud model by default; you can point `ULTRON_PILOT_MODEL` at another one. Pilot sends the AI the **names** of the buttons on screen. If an app draws its own interface and exposes no controls, Pilot reads visible words locally with OCR and includes them in the screen context. For an unnamed icon Windows does expose, Pilot can send one numbered screenshot to a free cloud vision model, never while a password field is showing, and Ultron doesn't log the picture. That model provider's own policy applies.
 
 **On the phone**
 

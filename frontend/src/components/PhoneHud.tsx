@@ -104,6 +104,7 @@ export function PhoneHud(p: Parameters<typeof ChatBar>[0] & {
   update: boolean; // a new version is out: a dot on Settings
   vision: boolean;
   pilot: boolean;
+  confirm: boolean; // a reply waits for your yes
   onPilot: () => void;
   draft: string;
   orb: ReactNode;
@@ -185,6 +186,13 @@ export function PhoneHud(p: Parameters<typeof ChatBar>[0] & {
           {head && <p className={`ph-head ph-${size} ${waiting ? 'ph-wait' : ''}`}>{head}</p>}
           {note && <p className="ph-note" role="status">{note}</p>}
         </section>
+      )}
+
+      {p.confirm && !p.vision && (
+        <div className="ph-confirm">
+          <button className="on" onClick={() => p.onAsk('Send it')}>Send it</button>
+          <button onClick={() => p.onAsk('Don’t send')}>Don’t send</button>
+        </div>
       )}
 
       {!talked && !p.vision && (
@@ -322,6 +330,11 @@ const CSS = `
 @keyframes ph-shine{from{background-position:130% 0}to{background-position:-30% 0}}
 @keyframes ph-up{from{opacity:0;transform:translateY(14px)}}
 .ph-note{margin:14px 0 0;padding:10px 16px;border-radius:16px;background:var(--glass);font-size:14px;line-height:1.45;color:var(--text)}
+.ph-core:has(~.ph-confirm){width:min(100vw,34dvh)}
+@media (max-height:700px){.ph-core:has(~.ph-confirm){width:20dvh}}
+.ph-confirm{flex:none;display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:0 14px 14px}
+.ph-confirm button{height:56px;border:1px solid var(--edge);border-radius:28px;background:var(--glass);color:var(--text);font:500 16px "Geist Variable",sans-serif}
+.ph-confirm .on{border:0;color:#fff;background:linear-gradient(150deg,color-mix(in srgb,var(--acc) 78%,var(--warm)),color-mix(in srgb,var(--acc) 72%,#000))}
 .ph-ideas{flex:none;display:flex;gap:8px;overflow-x:auto;padding:0 16px 14px;scrollbar-width:none;scroll-snap-type:x proximity;scroll-padding:16px}
 .ph-ideas button,.pv-asks button{flex:none;display:inline-flex;align-items:center;gap:8px;height:48px;padding:0 18px;border:1px solid var(--edge);border-radius:24px;background:var(--glass);color:var(--text);font:400 15px "Geist Variable",sans-serif;scroll-snap-align:start}
 .ph-dock{flex:none;display:flex;align-items:center;gap:4px;margin:0 14px 6px;padding:7px;border-radius:36px;background:var(--glass);backdrop-filter:blur(22px) saturate(1.5);box-shadow:inset 0 1px 0 rgba(255,255,255,.16),inset 0 0 0 1px var(--edge),0 12px 40px rgba(0,0,0,.5)}

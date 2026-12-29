@@ -118,6 +118,17 @@ export const isSynced = (): boolean => !onPhone() || synced;
 /** Prefix for Ultron API calls: '' on the PC and in the web app, the PC's address in the synced Android app. */
 export const hub = (): string => (onNativePhone() && synced ? loadLink().address : '');
 
+/** The local model set on the PC (OMNIROUTE_LOCAL_FALLBACK), else `fallback` (#520). */
+export async function localModel(fallback: string): Promise<string> {
+  try {
+    const r = await fetch(`${hub()}/v1/ultron/diagnostics`, { headers: authHeaders() });
+    const name: unknown = r.ok && (await r.json()).local_model;
+    return typeof name === 'string' && name ? name : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 /** Is the PC reachable right now? Updates hub(). On sync, uploads queued chat. */
 export async function checkLink(): Promise<boolean> {
   if (!onPhone()) return true;
