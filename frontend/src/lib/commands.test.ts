@@ -61,15 +61,13 @@ it('hands back what the phone cannot do', async () => {
   expect(await runCommand({ action: 'toofar' })).toMatch(/24 hours/);
 });
 
-// Runs a check in a given time zone, then puts TZ back as it was.
+// Runs a check in a given time zone; vi.unstubAllEnvs puts TZ back afterwards.
 function inZone(zone: string, run: () => void) {
-  const before = process.env.TZ;
-  process.env.TZ = zone;
+  vi.stubEnv('TZ', zone);
   try {
     run();
   } finally {
-    if (before === undefined) delete process.env.TZ;
-    else process.env.TZ = before;
+    vi.unstubAllEnvs();
   }
 }
 
