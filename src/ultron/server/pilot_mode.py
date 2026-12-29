@@ -261,13 +261,17 @@ def _stream(messages: list[dict[str, Any]]):  # -> Iterator[str]
         "temperature": 0.1,
         "stream": True,
     }
-    tries = [body]
-    if not headers:  # OmniRoute: Pilot's own model first, the brain's if that fails
+    # As in normal chat, or a working provider refuses or thinks too long (#514)
+    if b._accepts_reasoning_effort(url, headers, model):
         body["reasoning_effort"] = "none"
-        if time.time() > _SLOW["until"]:
-            tries.insert(0, {**body, "model": MODEL})
-    for i, req in enumerate(tries):
-        last, began = i == len(tries) - 1, False
+    elif "api.openai.com" in url or "api.anthropic.com" in url:
+        body.pop("temperature")
+    tries = [body]
+    # OmniRoute: Pilot's own model first, the brain's if that fails
+    if not headers and time.time() > _SLOW["until"]:
+        tries.insert(0, {**body, "model": MODEL})
+    for req in tries:  # grows below when the provider can be asked another way
+        last, began = req is tries[-1], False
         try:
             for piece in _post(httpx, url, req, headers, None if last else FIRST_S):
                 began = True
@@ -279,6 +283,18 @@ def _stream(messages: list[dict[str, Any]]):  # -> Iterator[str]
             if not last:
                 _SLOW["until"] = time.time() + SLOW_S
                 logger.warning("Pilot model %s failed; using the brain's", req["model"])
+                continue
+            if (
+                "reasoning_effort" in req
+                and isinstance(exc, httpx.HTTPStatusError)
+                and b._refuses_reasoning_effort(url, exc.response)
+            ):
+                b._mark_reasoning_effort_refused(req["model"])
+                tries.append({k: v for k, v in req.items() if k != "reasoning_effort"})
+                continue
+            if other := b._spare_model(url, req["model"], exc):
+                logger.warning("Pilot: %s failed (%s); %s", req["model"], exc, other)
+                tries.append({**req, "model": other})
                 continue
             # Every cloud model failed before any text: the local Ollama model can
             # still answer, as it does for normal chat. Only if that fails too does
