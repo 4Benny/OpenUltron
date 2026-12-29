@@ -81,7 +81,7 @@ const isMaleVoice = (id: string) => id[1] === 'm';
 export type Settings = {
   accent: Accent;
   ears: 'browser' | 'whisper'; // browser = Edge/Chrome cloud recognition, live + fast
-  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN' | 'pt-BR' | 'es-ES';
+  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN' | 'pt-BR' | 'es-ES' | 'it-IT';
   engine: 'ultron' | 'browser' | 'kokoro';
   browserVoice: string; // '' = best British voice available
   kokoroVoice: string;

@@ -221,7 +221,7 @@ Ultron never learns passwords, codes or card numbers.
 
 ## Change the voice and look
 
-- **Voice, speed and language:** Settings > Voice and language. You can speak English, Hindi, Brazilian Portuguese or Spanish. In Spanish, "yes", "no", "remember", "forget" and "remind me" still have to be in English. Linked to your PC? Set the voice engine to **Phone voice**, because the PC's voices read Spanish with an English accent.
+- **Voice, speed and language:** Settings > Voice and language. You can speak English, Hindi, Brazilian Portuguese, Spanish or Italian. In Spanish and Italian, "yes", "no", "remember", "forget" and "remind me" still have to be in English. Linked to your PC? Set the voice engine to **Phone voice**, because the PC's voices read them with an English accent.
 - **Short or detailed answers, and what Ultron calls you:** Settings > Conversation.
 - **Orb or humanoid, and the colour:** Settings > Look and theme. You can also say "Humanoid mode" or "Orb mode".
 
