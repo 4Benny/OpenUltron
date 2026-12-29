@@ -6,6 +6,13 @@ export type Notes = { version: string; items: [title: string, text: string][] };
 
 export const NOTES: Notes[] = [
   {
+    version: '1.0.11',
+    items: [
+      ['Speak Italian', 'Choose Italiano in Settings, Voice and language, and Ultron listens and answers in Italian. Say “yes” and “no” in English for now.'],
+      ['A new icon', 'Look for the red orb on your home screen.'],
+    ],
+  },
+  {
     version: '1.0.10',
     items: [
       ['AI keys on older phones', 'Adding an AI key now also works on phones with an older Android System WebView.'],
