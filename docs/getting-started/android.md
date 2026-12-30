@@ -261,6 +261,7 @@ Ultron never learns passwords, codes or card numbers.
 | Android says the developer isn't verified | Google is starting this check country by country. Android has its own way to allow such apps, in Developer options, with a one-day wait: see [Google's page](https://developer.android.com/developer-verification). |
 | "App not installed" | Check that you have the `arm64` file and enough free space. Some old phones can't run it. |
 | Ultron doesn't hear you | Phone Settings > Apps > Ultron > Permissions: allow the microphone. |
+| Ultron answers in text but you don't hear it | Turn up the **media** volume. Then search for **text-to-speech** in the phone's Settings and play the example there. If it is silent too, choose **Speech Services by Google** and install the voice for your language. |
 | Your key isn't accepted | Create a new key and copy all of it. |
 | The AI is busy, or you reached its limit | Wait a moment, or add a second free key. |
 | Gemma's download stays at 0% | It needs Wi‑Fi that your phone counts as unmetered. In the phone's Wi‑Fi settings, tap your network and set it to **Unmetered** (also called "Not metered"). A hotspot from another phone usually counts as metered. |

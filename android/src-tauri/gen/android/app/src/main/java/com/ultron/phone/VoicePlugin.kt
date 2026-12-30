@@ -218,7 +218,11 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
 
     private fun failed(id: String) {
         val (args, voice) = sentences.remove(id) ?: return finish(id)
-        if (voice == null || !speaking.containsKey(id)) return finish(id) // the usual voice failed too, or you stopped it
+        if (voice == null) { // the usual voice failed too: the page says so. Gone from `speaking`: you stopped it
+            speaking.remove(id)?.reject("Text-to-speech failed")
+            return
+        }
+        if (!speaking.containsKey(id)) return
         if (voice.isNetworkConnectionRequired) onlineAgain = System.currentTimeMillis() + 60_000
         else {
             broken.add(voice.name)

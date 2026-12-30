@@ -1017,6 +1017,8 @@ export function UltronPage() {
     if (sourceRef.current === src) sourceRef.current = null;
   }, []);
 
+  const [mute, setMute] = useState(false); // the phone's text-to-speech failed on the last sentence (#538)
+
   const playBrowser = useCallback(
     (text: string, runId: number) =>
       new Promise<void>((resolve) => {
@@ -1025,7 +1027,7 @@ export function UltronPage() {
         // Hindi needs a Hindi voice: an English one mangles it
         const hindi = isHindi(text);
         // Android's WebView has no speechSynthesis: the phone's own voice instead.
-        if (onNativePhone()) return void speakNative(text, hindi ? 'hi-IN' : s.lang, isMaleVoice(s.kokoroVoice), s.rate).catch(() => undefined).then(resolve);
+        if (onNativePhone()) return void speakNative(text, hindi ? 'hi-IN' : s.lang, isMaleVoice(s.kokoroVoice), s.rate).then(() => setMute(false), () => setMute(true)).then(resolve);
         if (!HAS_BROWSER_VOICE) return resolve(); // the reply is still on screen
         const u = new SpeechSynthesisUtterance(text);
         const v = hindi ? speechSynthesis.getVoices().find((x) => x.lang === 'hi-IN') : pickBrowserVoice(s.browserVoice);
@@ -2018,6 +2020,7 @@ export function UltronPage() {
           onNewChat={() => (showChat(newChat), setSheet(null))}
           onRenameChat={(id, title) => keepChats(() => renameChat(id, title))}
           onDeleteChat={(id) => (id === MAIN && dropQueue(), showChat(() => deleteChat(id)))}
+          mute={mute}
           waking={look === 'humanoid' && !headReady && !vision}
           update={!!updates.update}
           onLook={() => setLook(look === 'orb' ? 'humanoid' : 'orb')}

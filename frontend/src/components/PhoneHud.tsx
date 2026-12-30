@@ -100,6 +100,7 @@ export function PhoneHud(p: Parameters<typeof ChatBar>[0] & {
   heard: string;
   callMe: string;
   look: 'orb' | 'humanoid';
+  mute: boolean; // the phone could not say the last sentence
   waking: boolean; // the humanoid is loading
   update: boolean; // a new version is out: a dot on Settings
   vision: boolean;
@@ -139,7 +140,7 @@ export function PhoneHud(p: Parameters<typeof ChatBar>[0] & {
   const state = { idle: 'Tap the core to talk', listening: 'Listening', thinking: p.local ? 'Thinking on this phone. The first answer takes the longest.' : 'Thinking', speaking: 'Speaking' }[phase];
   const busy = phase === 'thinking' || phase === 'speaking';
   const typed = !!p.draft.trim();
-  const note = last?.role === 'system' ? last.text : p.waking ? 'The humanoid is loading. It needs the internet for that.' : '';
+  const note = last?.role === 'system' ? last.text : p.mute && reply ? 'No voice: check the phone’s text-to-speech.' : p.waking ? 'The humanoid is loading. It needs the internet for that.' : '';
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
