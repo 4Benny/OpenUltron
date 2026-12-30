@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import runpy
 import sys
+import types
 
 import pytest
 
@@ -600,3 +601,55 @@ def test_setup_hint_fits_the_system(monkeypatch, platform, hint):
     # "start" is a command of its own in cmd and PowerShell (#364).
     monkeypatch.setattr(sys, "platform", platform)
     assert runpy.run_path(first_run.__file__)["SETUP_HINT"] == hint
+
+
+@pytest.mark.parametrize(
+    "keys, clipboard, typed, shown",
+    [
+        ("ab\r", "", "ab", "Key: **\r\n"),
+        ("\x16\r", "nv-key", "nv-key", "Key: ******\r\n"),  # Ctrl+V
+        ("\x16\r", "", "", "Key: \r\n"),  # nothing to paste
+        ("\bax\bb\x1b\r", "", "ab", "Key: **\b \b*\r\n"),
+    ],
+)
+def test_a_secret_shows_stars_and_can_be_pasted(
+    monkeypatch, keys, clipboard, typed, shown
+):
+    """#558: with nothing on the screen the key prompt looked broken."""
+    pressed, out = iter(keys), []
+    console = types.SimpleNamespace(getwch=lambda: next(pressed), putwch=out.append)
+    monkeypatch.setitem(sys.modules, "msvcrt", console)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(first_run, "_clipboard", lambda: clipboard)
+    assert first_run.ask_hidden("Key: ") == typed
+    assert "".join(out) == shown
+
+
+def test_ctrl_c_leaves_the_secret_prompt(monkeypatch):
+    console = types.SimpleNamespace(getwch=lambda: "\x03", putwch=lambda c: None)
+    monkeypatch.setitem(sys.modules, "msvcrt", console)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(isatty=lambda: True))
+    with pytest.raises(KeyboardInterrupt):
+        first_run.ask_hidden("Key: ")
+
+
+def test_a_secret_without_a_windows_console_uses_getpass(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(first_run.getpass, "getpass", lambda q: "typed")
+    assert first_run.ask_hidden("Key: ") == "typed"
+
+
+@pytest.mark.parametrize("text, got", [(" nv-key\n", "nv-key"), (None, "")])
+def test_reading_the_clipboard(monkeypatch, text, got):
+    def read():
+        if text is None:
+            raise RuntimeError("no text on the clipboard")
+        return text
+
+    root = types.SimpleNamespace(
+        withdraw=lambda: None, destroy=lambda: None, clipboard_get=read
+    )
+    monkeypatch.setitem(sys.modules, "tkinter", types.SimpleNamespace(Tk=lambda: root))
+    assert first_run._clipboard() == got

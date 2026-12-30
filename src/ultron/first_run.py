@@ -334,6 +334,49 @@ class Skip(Exception):
     """The user chose to skip the setup."""
 
 
+def _clipboard() -> str:
+    """The text on the clipboard, or nothing when it can't be read."""
+    try:
+        import tkinter
+
+        root = tkinter.Tk()
+        try:
+            root.withdraw()
+            return root.clipboard_get().strip()
+        finally:
+            root.destroy()
+    except Exception:  # no tkinter, or no text on the clipboard
+        return ""
+
+
+def ask_hidden(question: str) -> str:
+    """Ask for a secret, with a star for every letter. getpass shows nothing at all,
+    which looks broken, and takes Ctrl+V for a letter in a Windows console (#558)."""
+    if sys.platform != "win32" or not (sys.stdin and sys.stdin.isatty()):
+        return getpass.getpass(question)
+    import msvcrt
+
+    def show(text: str) -> None:
+        for c in text:
+            msvcrt.putwch(c)
+
+    show(question)
+    typed = ""
+    while (c := msvcrt.getwch()) not in "\r\n":
+        if c == "\x03":
+            raise KeyboardInterrupt
+        if c == "\b":
+            show("\b \b" if typed else "")
+            typed = typed[:-1]
+            continue
+        new = _clipboard() if c == "\x16" else c  # \x16 is Ctrl+V
+        new = "".join(x for x in new if x.isprintable())
+        typed += new
+        show("*" * len(new))
+    show("\r\n")
+    return typed
+
+
 def _yes(ask: Ask, question: str, default: bool) -> bool:
     hint = "[Y/n]" if default else "[y/N]"
     while True:
@@ -397,7 +440,7 @@ def _ask_key(
 ) -> str:
     if choice.url:
         say(f"Get a key at {choice.url}")
-    say("Typing is hidden. Paste with right-click or Ctrl+V, then press Enter.")
+    say("Paste it with right-click or Ctrl+V, then press Enter. It shows as stars.")
     while True:
         key = _value(ask, secret, f"{key_name}", current, hidden=True)
         if not key or key == current or not choice.check or not base:
@@ -619,7 +662,7 @@ def _ollama(ask: Ask, say: Say, v: dict[str, str], local_only: bool) -> None:
 
 def run(
     ask: Ask = input,
-    secret: Ask = getpass.getpass,
+    secret: Ask = ask_hidden,
     say: Say = print,
     first_time: bool = True,
 ) -> dict[str, str] | None:
