@@ -233,7 +233,7 @@ Ultron never learns passwords, codes or card numbers.
 
 ## Change the voice and look
 
-- **Voice, speed and language:** Settings > Voice and language. You can speak English, Hindi, Brazilian Portuguese, Spanish or Italian. In Spanish and Italian, "yes", "no", "remember", "forget" and "remind me" still have to be in English. Linked to your PC? Set the voice engine to **Phone voice**, because the PC's voices read them with an English accent.
+- **Voice, speed and language:** Settings > Voice and language. You can speak English, Hindi, Brazilian Portuguese, Spanish, Italian or Tamil. In Spanish, Italian and Tamil, "yes", "no", "remember", "forget" and "remind me" still have to be in English. Linked to your PC? Set the voice engine to **Phone voice**, because the PC's voices read Spanish and Italian with an English accent and can't read Tamil. In Tamil, leave **Say "Ultron" to start** off: the phone writes the name in Tamil letters, which Ultron doesn't recognize yet. To add or improve a voice, search for **text-to-speech** in the phone's Settings and install the language in Speech Services by Google.
 - **Several chats:** open the chat (top right) to start a new one, switch, rename or delete. Each chat remembers only itself. The main chat is shared with your PC when you link it; every other chat is saved only on the phone. Your questions still go to the AI you use, or to your PC when it's linked. You can also say "New chat".
 - **Short or detailed answers, and what Ultron calls you:** Settings > Conversation.
 - **Orb or humanoid, and the colour:** Settings > Look and theme. You can also say "Humanoid mode" or "Orb mode".
