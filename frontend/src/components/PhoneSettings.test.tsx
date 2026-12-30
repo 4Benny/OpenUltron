@@ -49,7 +49,7 @@ it('keeps every setting reachable', () => {
     ['pc', ['Standalone', 'Linked to my PC']],
     ['pc', ['Your PC answers with'], linked],
     ['voice', ['Language you speak', 'Male', 'Female', 'Speaking speed', 'Say “Ultron” to start']],
-    ['voice', ['Voice engine', 'Emma'], linked],
+    ['voice', ['Voice engine'], linked],
     ['talk', ['Replies', 'Ultron calls you', 'Who made it']],
     ['talk', ['ADHD mode'], linked],
     ['look', ['Neural orb', 'Web orb', 'Humanoid', 'aria-label="Violet"']],
@@ -72,4 +72,9 @@ it('tells what is new after an update', () => {
   const card = renderToStaticMarkup(<WhatsNew notes={NOTES[0]} onClose={vi.fn()} />);
   expect(card).toContain(`What’s new in ${NOTES[0].version}`);
   for (const [name] of NOTES[0].items) expect(card).toContain(name);
+});
+
+it('offers the Kokoro voices only for the engine that uses them (#556)', () => {
+  expect(html('voice', { linked: true })).not.toContain('Emma');
+  expect(html('voice', { linked: true, settings: { ...settings, engine: 'kokoro' } })).toContain('Emma');
 });
