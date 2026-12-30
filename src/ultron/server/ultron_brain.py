@@ -3089,14 +3089,31 @@ def machine_stats(sample: float | None = None) -> dict[str, Any]:
     return out
 
 
+def omniroute_chat_open(url: str, headers: dict[str, str], timeout: Any) -> bool:
+    """Does OmniRoute take chats from us although it refused us its model list?
+
+    With a dashboard password set, the list needs a login or a key even when chats
+    don't (#541). A GET asks no model: 401 or 403 means a key is needed here too, and
+    405 that only the method was wrong.
+    """
+    reply = httpx.get(f"{url}/v1/chat/completions", headers=headers, timeout=timeout)
+    return reply.status_code == 405
+
+
 def _omniroute_models() -> list[str] | None:
     """The models the local OmniRoute gateway serves, or None when it does not answer.
 
-    Short timeout and no key: this is a status probe on a loopback port, and the HUD
-    asks for it on every stats refresh, so it must never be the thing that hangs.
+    Short timeout: this is a status probe on a loopback port, and the HUD asks for it
+    on every stats refresh, so it must never be the thing that hangs.
     """
+    key = os.environ.get("OMNIROUTE_API_KEY", "").strip()
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    timeout = httpx.Timeout(2.0, connect=0.6)
     try:
-        r = httpx.get(f"{OMNIROUTE}/models", timeout=httpx.Timeout(2.0, connect=0.6))
+        r = httpx.get(f"{OMNIROUTE}/models", headers=headers, timeout=timeout)
+        if r.status_code in (401, 403):
+            opened = omniroute_chat_open(OMNIROUTE, headers, timeout)
+            return [CLOUD_MODEL] if opened else None
         r.raise_for_status()
         models = [m.get("id", "") for m in r.json()["data"]]
     except (httpx.HTTPError, ValueError, AttributeError, TypeError, KeyError):
