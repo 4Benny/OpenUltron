@@ -70,6 +70,11 @@ class GemmaArgs {
 }
 
 @InvokeArg
+class GemmaGetArgs {
+    var mobile: Boolean = false // you said yes to 2.5 GB of mobile data
+}
+
+@InvokeArg
 class OpenArgs {
     var page: String = ""
 }
@@ -234,6 +239,7 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun gemmaget(invoke: Invoke) {
+        val mobile = invoke.parseArgs(GemmaGetArgs::class.java).mobile
         val dir = activity.getExternalFilesDir(null) ?: return invoke.reject("This phone has no storage for it")
         downloads.remove(prefs.getLong(ID, -1))
         clearParts()
@@ -241,8 +247,9 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
         val r = DownloadManager.Request(Uri.parse(MODEL_URL))
             .setTitle("Gemma for Ultron")
             .setDestinationInExternalFilesDir(activity, null, "gemma.part")
-            .setAllowedOverMetered(false) // 2.5 GB: not on mobile data
-        prefs.edit().putLong(ID, downloads.enqueue(r)).remove(GPU_STRIKES).remove(FAILED).commit()
+            .setAllowedOverMetered(mobile) // 2.5 GB: on mobile data only after a yes
+            .setAllowedOverRoaming(false)
+        prefs.edit().putLong(ID, downloads.enqueue(r)).putBoolean(MOBILE, mobile).remove(GPU_STRIKES).remove(FAILED).commit()
         invoke.resolve()
     }
 
@@ -255,6 +262,7 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
         }.totalMem
         out.put("lowMemory", ram < 5_500_000_000) // phones sold as "6 GB" report a little less
         out.put("done", 0)
+        out.put("mobile", prefs.getBoolean(MOBILE, false))
         out.put("state", when {
             model.exists() -> "ready"
             checking -> "checking"
@@ -460,6 +468,7 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
         const val SHA256 = "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415"
         const val ID = "download"
         const val FAILED = "failed"
+        const val MOBILE = "mobile"
         const val GPU_STRIKES = "gpu_strikes"
         const val VAULT_ALIAS = "com.ultron.phone.vault"
         const val VAULT_IV = "iv"

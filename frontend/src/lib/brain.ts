@@ -272,7 +272,7 @@ export async function tryKey(link: PhoneLink, p: Provider, key: string): Promise
 }
 
 // ---------------------------------------------------------------------- gemma
-export type GemmaState = { state: 'none' | 'loading' | 'waiting' | 'checking' | 'ready' | 'failed'; done: number; lowMemory: boolean };
+export type GemmaState = { state: 'none' | 'loading' | 'waiting' | 'checking' | 'ready' | 'failed'; done: number; lowMemory: boolean; mobile?: boolean };
 export const gemmaState = (): Promise<GemmaState> =>
   invoke<GemmaState>('plugin:ultronbrain|gemmastatus').catch(() => ({ state: 'none', done: 0, lowMemory: false }) as GemmaState);
 /** Load Gemma before you ask, when it is the one that will answer. */
@@ -281,7 +281,8 @@ export async function warmGemma(link: PhoneLink): Promise<void> {
   if (g.state !== 'ready' || g.lowMemory) return;
   if (link.gemmaFirst || !navigator.onLine || !cloudNames(link).length) await invoke('plugin:ultronbrain|gemmawarm').catch(() => undefined);
 }
-export const gemmaGet = (): Promise<void> => invoke('plugin:ultronbrain|gemmaget');
+/** mobile: also on mobile data, or on Wi-Fi the phone counts as metered (#388). */
+export const gemmaGet = (mobile = false): Promise<void> => invoke('plugin:ultronbrain|gemmaget', { mobile });
 export const gemmaDelete = (): Promise<void> => invoke('plugin:ultronbrain|gemmadelete');
 const REPO = 'https://github.com/codeWithNitish01/OpenUltron';
 /** The pages the web app opens itself; the same addresses as PAGES in BrainPlugin.kt. */

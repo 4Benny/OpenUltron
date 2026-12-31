@@ -195,9 +195,11 @@ export function KeyStep({ link, onSave }: { link: PhoneLink; onSave: (l: PhoneLi
 
 export function GemmaStep({ link, gemma, onSave, onDone }: { link: PhoneLink; gemma: GemmaState | null; onSave: (l: PhoneLink) => void; onDone?: () => void }) {
   const [note, setNote] = useState('');
+  const [asking, setAsking] = useState(false);
   const s = gemma?.state ?? 'none';
   const pct = Math.min(100, Math.round((gemma?.done ?? 0) * 100));
-  const get = () => (setNote(''), void gemmaGet().catch((e) => setNote(errorText(e))));
+  const get = (mobile = false) => (setNote(''), setAsking(false), void gemmaGet(mobile).catch((e) => setNote(errorText(e))));
+  const canAsk = s === 'none' || s === 'failed' || (s === 'waiting' && !gemma?.mobile);
   return (
     <>
       <p>Google’s free AI runs inside your phone. It answers and sees pictures without internet, and nothing you say leaves the phone. Cloud keys are smarter and easier on the battery.</p>
@@ -205,16 +207,24 @@ export function GemmaStep({ link, gemma, onSave, onDone }: { link: PhoneLink; ge
       {(s === 'none' || s === 'failed') && (
         <>
           {s === 'failed' && !note && <p role="status">The download didn’t finish. Try again.</p>}
-          <button className="jv-reset jv-go" onClick={get}>Download (2.5 GB, on Wi‑Fi)</button>
+          <button className="jv-reset jv-go" onClick={() => get()}>Download (2.5 GB, on Wi‑Fi)</button>
         </>
       )}
       {(s === 'loading' || s === 'waiting' || s === 'checking') && (
         <>
           <progress max={100} value={s === 'checking' ? 100 : pct} aria-label="Gemma download" />
           <p role="status">
-            {s === 'checking' ? 'Checking the download…' : s === 'waiting' ? `Waiting for Wi‑Fi (${pct}%). Already on Wi‑Fi? Your phone may count it as metered, like a hotspot. Set it to “Unmetered” in the phone’s Wi‑Fi settings.` : `${pct}%. You can leave Ultron, it goes on.`}
+            {s === 'checking' ? 'Checking the download…' : s === 'waiting' && gemma?.mobile ? `Waiting for a connection (${pct}%). It doesn’t download while you’re roaming.` : s === 'waiting' ? `Waiting for Wi‑Fi (${pct}%). Already on Wi‑Fi? Your phone may count it as metered, like a hotspot. Set it to “Unmetered” in the phone’s Wi‑Fi settings, or use mobile data below.` : `${pct}%. You can leave Ultron, it goes on.`}
           </p>
         </>
+      )}
+      {canAsk && !asking && <button className="jv-reset" onClick={() => setAsking(true)}>Use mobile data</button>}
+      {canAsk && asking && (
+        <div className="pu-cost" role="alertdialog" aria-label="Use mobile data?">
+          <p><b>This uses about 2.5 GB of your mobile data.</b> Your provider may charge you for it. It also downloads on Wi‑Fi that your phone counts as metered.{pct > 0 && ' The download starts again from 0%.'}</p>
+          <button className="jv-reset jv-go" onClick={() => get(true)}>Yes, download 2.5 GB</button>
+          <button className="jv-reset" onClick={() => setAsking(false)}>Only on Wi‑Fi</button>
+        </div>
       )}
       {s === 'ready' && (
         <>

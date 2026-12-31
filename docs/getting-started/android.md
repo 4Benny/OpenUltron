@@ -75,7 +75,7 @@ Claude and OpenAI work too, but they cost money. Ultron uses them only after you
 
 ### Use the AI on your phone
 
-1. Tap **On this phone**, then **Download (2.5 GB, on Wi‑Fi)**. You can leave Ultron while it downloads.
+1. Tap **On this phone**, then **Download (2.5 GB, on Wi‑Fi)**. You can leave Ultron while it downloads. No Wi‑Fi? Tap **Use mobile data**: Ultron asks first, because it uses about 2.5 GB of your data.
 2. When it's ready, Ultron uses Google Gemma when there is no internet or no key. To use it every time, tick **Always use Gemma first**.
 
 It's private, but slower and less smart than an AI key, and it uses more battery.
@@ -263,7 +263,7 @@ Ultron never learns passwords, codes or card numbers.
 | Ultron doesn't hear you | Phone Settings > Apps > Ultron > Permissions: allow the microphone. |
 | Your key isn't accepted | Create a new key and copy all of it. |
 | The AI is busy, or you reached its limit | Wait a moment, or add a second free key. |
-| Gemma's download stays at 0% | It needs Wi‑Fi that your phone counts as unmetered. In the phone's Wi‑Fi settings, tap your network and set it to **Unmetered** (also called "Not metered"). A hotspot from another phone usually counts as metered. |
+| Gemma's download stays at 0% | It needs Wi‑Fi that your phone counts as unmetered. In the phone's Wi‑Fi settings, tap your network and set it to **Unmetered** (also called "Not metered"). A hotspot from another phone usually counts as metered. If your phone has no such setting, tap **Use mobile data** on the download page. |
 | Gemma is slow or closes | Your phone may have too little memory. Use a free AI key instead. |
 | Pilot's switch is grey, or "Restricted setting" | Do part 2 of [step 4](#4-switch-on-pilot). |
 | Pilot is on, but Android says it's malfunctioning, or Ultron still asks you to allow it | Switch **Ultron Pilot** off and on again in the Accessibility settings. |
