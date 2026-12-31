@@ -313,6 +313,17 @@ def test_without_a_brain_it_says_why(cloud, monkeypatch, replies, key, said):
     assert said in _ask() and len(sent) == len(replies)  # only a busy one is retried
 
 
+def test_a_fault_in_your_own_server_is_not_called_overloaded(
+    cloud, monkeypatch, caplog
+):
+    """Ultron gives the number, and the server's own reason is in the log (#583)."""
+    monkeypatch.setenv("ULTRON_PROVIDER", "custom")
+    cloud([httpx.Response(500, text="model file not found") for _ in range(3)])
+    said = _ask()
+    assert "error 500" in said and "overloaded" not in said
+    assert "model file not found" in caplog.text
+
+
 def test_a_wrong_google_key_is_called_a_wrong_key(cloud, monkeypatch):
     """Google answers 400, not 401 (#355)."""
     monkeypatch.setenv("ULTRON_PROVIDER", "gemini")
