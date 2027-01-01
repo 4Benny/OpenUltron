@@ -247,6 +247,27 @@ def test_the_local_model_says_ollama_is_off(monkeypatch):
         ultron_brain._local([])
 
 
+@pytest.mark.parametrize("last", [{"error": "model stopped"}, {"done": False}])
+def test_incomplete_ollama_stream_allows_cloud_retry_before_text(cloud, last):
+    local = httpx.Response(200, json=last)
+    sent = cloud([503, {"content": "Recovered."}], local=local)
+    assert list(ultron_brain._chat_stream([], model=ultron_brain.CLOUD_MODEL)) == [
+        "Recovered."
+    ]
+    assert len(sent) == 2
+
+
+@pytest.mark.parametrize("end", ['{"error": "model stopped"}', ""])
+def test_incomplete_ollama_stream_does_not_restart_after_text(cloud, end):
+    local = httpx.Response(200, text='{"message":{"content":"Half"}}\n' + end)
+    sent = cloud([503, {"content": "Another answer."}], local=local)
+    stream = ultron_brain._chat_stream([], model=ultron_brain.CLOUD_MODEL)
+    assert next(stream) == "Half"
+    with pytest.raises(httpx.RemoteProtocolError, match="Ollama"):
+        next(stream)
+    assert len(sent) == 1
+
+
 def test_a_local_answer_cut_off_halfway_is_not_started_again(monkeypatch):
     class _Half(httpx.SyncByteStream):
         def __iter__(self):

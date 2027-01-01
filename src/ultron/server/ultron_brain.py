@@ -975,6 +975,7 @@ def _local_stream(messages: list[dict[str, Any]]):
     """Stream tokens from Ollama's native /api/chat so speech starts fast."""
     content, t = "", time.time()
     marked = False
+    complete = False
     try:
         with httpx.stream(
             "POST",
@@ -990,6 +991,8 @@ def _local_stream(messages: list[dict[str, Any]]):
                     chunk = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                if chunk.get("error"):  # Ollama can fail after sending HTTP 200
+                    break
                 delta = (chunk.get("message") or {}).get("content") or ""
                 if delta:
                     if not marked:
@@ -1000,6 +1003,7 @@ def _local_stream(messages: list[dict[str, Any]]):
                     content += delta
                     yield delta
                 if chunk.get("done"):
+                    complete = True
                     break
     except httpx.ReadTimeout as exc:
         if marked:  # part of the answer is out already
@@ -1009,6 +1013,12 @@ def _local_stream(messages: list[dict[str, Any]]):
         raise
     except _UNREACHABLE as exc:
         raise _local_off() from exc
+    if not complete:
+        if marked:  # Never append a retry to words already spoken.
+            raise httpx.RemoteProtocolError("Ollama stopped mid-answer")
+        raise _NoBrain(
+            f"My offline model ({LOCAL_MODEL}) stopped before answering. Try again."
+        )
     if not marked:
         _BRAIN.update(model=LOCAL_MODEL, ms=int((time.time() - t) * 1000))
     return {"role": "assistant", "content": content}
