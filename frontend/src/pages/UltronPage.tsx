@@ -2655,7 +2655,7 @@ export function UltronPage() {
                 <select value={settings.engine} onChange={(e) => update({ engine: e.target.value as Settings['engine'] })}>
                   <option value="ultron">Ultron (deep, metallic)</option>
                   {HAS_BROWSER_VOICE && <option value="browser">Instant (browser neural voices)</option>}
-                  <option value="kokoro">Kokoro (local, ~3 s per sentence)</option>
+                  <option value="kokoro">Kokoro (local, 8 voices, ~3 s per sentence)</option>
                 </select>
               </Tip>
             </label>
@@ -2674,7 +2674,7 @@ export function UltronPage() {
                     ))}
                 </select>
               </label>
-            ) : (
+            ) : settings.engine === 'kokoro' && ( // the Ultron engine has one voice (#556)
               <label>
                 Voice
                 <select value={settings.kokoroVoice} onChange={(e) => update({ kokoroVoice: e.target.value })}>
