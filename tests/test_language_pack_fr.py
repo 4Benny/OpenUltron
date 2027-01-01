@@ -1,0 +1,99 @@
+"""The French pack: what a French speaker says approves, refuses or asks for."""
+
+import pytest
+
+from ultron import languages
+from ultron.server import assistant_tools, ultron_brain
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["oui", "Oui.", "oui, vas-y", "oui allez-y", "c'est bon, envoie", "je confirme"]
+    + ["C’est bon, envoyez", "d'accord, fais-le", "d'accord, faites-le"],
+)
+def test_yes_approves(said):
+    assert ultron_brain._YES.match(said)
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["ouais", "d'accord", "c'est bon", "oui, non", "oui mais attends", "ouille"]
+    + ["oui, arrête", "je confirme demain", "d'accord, ne fais pas ça", "envoie"],
+)
+def test_anything_else_is_not_a_yes(said):
+    assert not ultron_brain._YES.match(said)
+    assert not ultron_brain._restates(said, "Oui: je confirme, attends, envoie demain?")
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["non", "non, annule", "Non, annulez", "arrête", "arrêtez", "arrete", "stop"]
+    + ["laisse tomber", "laissez tomber", "ne fais pas ça", "ne faites pas ça"],
+)
+def test_no_refuses(said):
+    assert ultron_brain._NO.match(said)
+    assert not ultron_brain._YES.match(said)
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["souviens-toi que je suis allergique", "souvenez-vous que j'habite à Lyon"]
+    + ["retiens que ma plaque est ABC", "retenez qu'il vient lundi"]
+    + ["note que le code est bleu", "notez que je pars"],
+)
+def test_remember(said):
+    assert assistant_tools._said(said, "remember")
+    assert not assistant_tools._said(said, "forget")
+
+
+@pytest.mark.parametrize(
+    "said", ["je note que tu es en retard", "ne note pas que je pars", "une bonne note"]
+)
+def test_not_remember(said):
+    assert not assistant_tools._said(said, "remember")
+
+
+@pytest.mark.parametrize(
+    "said", ["oublie mon adresse", "oubliez ça", "efface ce souvenir", "effacez tout"]
+)
+def test_forget(said):
+    assert assistant_tools._said(said, "forget")
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["n'oublie pas mon adresse", "n’oubliez pas", "ne l'efface pas", "j'oublie tout"]
+    + ["ne les oublie pas", "ne nous oubliez pas", "j'ai oublié mon adresse"],
+)
+def test_a_negated_forget_never_forgets(said):
+    assert (
+        assistant_tools.run("forget", {"fact": "adresse"}, said)
+        == (assistant_tools.REFUSED["forget"])
+    )
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["rappelle-moi de payer le loyer", "rappelez-moi d'appeler Paul"]
+    + ["fais-moi penser à sortir le pain", "faites-moi penser au rendez-vous"],
+)
+def test_remind(said):
+    # Authorised: the next check, on what and when, is the one that answers.
+    assert assistant_tools.run("set_reminder", {}, said).startswith("I need what")
+
+
+@pytest.mark.parametrize(
+    "said", ["rappelle-moi", "ne me rappelle pas de payer", "je pense à toi"]
+)
+def test_not_remind(said):  # "rappelle-moi" alone also means "call me back"
+    assert not assistant_tools._said(said, "remind")
+
+
+@pytest.mark.parametrize(
+    "kind, name",
+    [("send", "Envoyez"), ("send", "Publie"), ("send", "Paye maintenant")]
+    + [("delete", "Supprimez"), ("delete", "Efface tout"), ("search", "Cherche")]
+    + [("password", "Mots de passe"), ("password", "Mot de passe")],
+)
+def test_button_words(kind, name):
+    assert languages.guard(kind).search(name)
