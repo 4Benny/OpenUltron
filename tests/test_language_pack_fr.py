@@ -125,3 +125,14 @@ def test_ultrons_own_examples_work():
         assert ultron_brain._YES.match(languages.plain(yes)), yes
     for no in ("annule", "non, annule ça, Ultron"):
         assert ultron_brain._NO.match(no), no
+
+
+def test_what_the_action_log_says():
+    assert (
+        ui.say("I can't see a window for Calculator. Is it open?", "fr")
+        == "Je ne vois pas de fenêtre pour Calculator. Est-ce que l’appli est ouverte ?"
+    )
+    assert (
+        ui.say("Scrolled up in Word.", "fr")
+        == "J’ai fait défiler vers le haut dans Word."
+    )

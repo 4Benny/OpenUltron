@@ -37,7 +37,7 @@ export const fr: Dictionary = {
   'No answer: the brain and its backups all failed{reason}. See desktop-services.log.':
     'Pas de réponse : le cerveau et ses solutions de secours ont tous échoué{reason}. Regarde desktop-services.log.',
   "Didn't act on “{said}”: too short to tell it's you. Say a bit more, like “yes, please, Ultron” or “no, cancel that”, or type it.":
-    'Je n’ai pas tenu compte de « {said} » : c’est trop court pour savoir si c’est toi. Dis une phrase un peu plus longue, comme « oui, s’il te plaît, Ultron » ou « non, annule ça, Ultron », ou écris-la.',
+    'J’ai ignoré « {said} » : c’est trop court pour savoir si c’est toi. Dis une phrase un peu plus longue, comme « oui, s’il te plaît, Ultron » ou « non, annule ça, Ultron », ou écris-la.',
   'sounded like noise': 'ça ressemblait à du bruit',
   'no “Ultron” wake word — turn it off in Settings to talk freely':
     'tu n’as pas dit « Ultron » ; tu peux désactiver cette obligation dans les Paramètres',
