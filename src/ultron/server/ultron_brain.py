@@ -9,6 +9,7 @@ it. Credentials come from GMAIL_ADDRESS / GMAIL_APP_PASSWORD (loaded from
 
 from __future__ import annotations
 
+import contextlib
 import email
 import imaplib
 import json
@@ -1135,7 +1136,8 @@ def _why_no_brain(
         return f"My AI provider {who} sent an empty answer. Try asking again."
     if status == 429:
         return f"I've reached my AI provider's usage limit on {who}. Try again later."
-    if status >= 500:
+    # A plain 500 from your own server is a fault there, not too many users (#583).
+    if status >= 500 and not (status == 500 and who == "custom provider"):
         return f"My AI provider {who} is overloaded right now. Try again in a moment."
     if who == "OmniRoute" and (status in (400, 404) or isinstance(exc, _UNREACHABLE)):
         # A fresh OmniRoute answers 400: it doesn't know "ultron-free" yet.
@@ -1237,6 +1239,10 @@ def _chat_stream(  # -> Generator[str, None, dict]
                         _mark_reasoning_effort_refused(model_id)
                         raise _ReasoningEffortRefused(model_id) from bad
                     logger.warning("%s: %s", model_id, redact(error_text[:400]))
+                elif bad.response.status_code >= 500:  # the server's own reason (#583)
+                    with contextlib.suppress(httpx.HTTPError):
+                        said = r.read().decode(errors="replace")
+                        logger.warning("%s: %s", model_id, redact(said[:400]))
                 raise
             if not headers and url == f"{OMNIROUTE}/v1/chat/completions":
                 _OMNIROUTE_DOWN_UNTIL = 0.0
