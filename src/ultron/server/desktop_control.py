@@ -619,13 +619,35 @@ def _suspended_shell(hwnd: int) -> bool:
     return bool(cloaked.value)
 
 
+def _store_app_pid(frame: int, title: str) -> int:
+    """The process of the Store app shown in this ApplicationFrameHost window, or 0.
+
+    Its CoreWindow is inside the frame or, while minimised, a top-level window with the
+    same title (see _suspended_shell)."""
+    kind, pid = "Windows.UI.Core.CoreWindow", w.DWORD()
+    core = _user32.FindWindowExW(
+        w.HWND(frame), None, kind, None
+    ) or _user32.FindWindowExW(None, None, kind, title)
+    if core:
+        _user32.GetWindowThreadProcessId(w.HWND(core), ctypes.byref(pid))
+    return pid.value
+
+
 def _find_hwnd(want: str, alias: str, min_rank: int = 1) -> int | None:
     cached = _HWNDS.get(want) if min_rank == 1 else None
     if cached and _user32.IsWindow(cached) and _user32.IsWindowVisible(cached):
         return cached
     fg = _user32.GetForegroundWindow()
-    exes: dict[int, str] = {}
+    exes = {0: ""}  # 0: no process found
     best: list[tuple[int, int]] = []  # (rank, hwnd)
+
+    def exe_of(pid: int) -> str:
+        if pid not in exes:
+            try:
+                exes[pid] = psutil.Process(pid).name().lower().removesuffix(".exe")
+            except psutil.Error:
+                exes[pid] = ""
+        return exes[pid]
 
     @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
     def each(hwnd: int, _lp: int) -> bool:
@@ -636,30 +658,26 @@ def _find_hwnd(want: str, alias: str, min_rank: int = 1) -> int | None:
         _user32.GetWindowTextW(hwnd, buf, n + 1)
         pid = w.DWORD()
         _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        if pid.value not in exes:
-            try:
-                exes[pid.value] = (
-                    psutil.Process(pid.value).name().lower().removesuffix(".exe")
-                )
-            except psutil.Error:
-                exes[pid.value] = ""
-        exe = exes[pid.value]
+        exe = exe_of(pid.value)
         if buf.value == "Ultron" or _automated(pid.value):
             return True  # Ultron's own HUD window or its own browser, never "the user's Edge"
         if _suspended_shell(hwnd):
             return True  # its ApplicationFrameWindow is the one to use
-        # UWP apps (Calculator, Settings) live in an ApplicationFrameHost window
-        # titled with the app's name, so the title match covers them.
+        # Store apps (Calculator, Settings) live in an ApplicationFrameHost window titled
+        # in the language of Windows ("Calculatrice"), so go by the app's own process.
+        framed = exe == "applicationframehost"
+        if framed:
+            exe = exe_of(_store_app_pid(hwnd, buf.value))
         # The app itself beats a window that only mentions it in its title (a browser
         # tab "calculator - Search" is not Calculator), and its main window beats its
         # helpers (Calculator's process also owns a "PopupHost" window). The one in
-        # front breaks ties. 4: the process and the title, 3: the exact title,
-        # 2: the process only, 1: only the title mentions it.
+        # front breaks ties. 4: the process and the title (or its Store app frame),
+        # 3: the exact title, 2: the process only, 1: only the title mentions it.
         title = buf.value.lower()
         exe_hit = exe == alias or bool(alias and alias in exe)
         rank = (
             4
-            if exe_hit and want in title
+            if exe_hit and (framed or want in title)
             else 3
             if title == want
             else 2
