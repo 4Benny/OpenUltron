@@ -31,6 +31,9 @@ with "AbortSignal.any is not a function".
 **Fixed:** quitting the desktop app left its server running, so the next launch attached
 to the old one.
 
+**Fixed:** cancelling a reminder also cancelled others with the word inside another word
+("tea" cancelled "meet the team"). Ultron now says which reminders it cancelled.
+
 **Morning brief on the phone.** Say "morning brief" for the day, the weather and three
 headlines, without an AI key or a PC. It can also be a step in a routine.
 
