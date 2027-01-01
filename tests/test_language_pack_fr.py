@@ -3,6 +3,7 @@
 import pytest
 
 from ultron import languages
+from ultron.languages import ui
 from ultron.server import assistant_tools, ultron_brain
 
 
@@ -110,3 +111,17 @@ def test_not_remind(said):  # "rappelle-moi" alone also means "call me back"
 )
 def test_button_words(kind, name):
     assert languages.guard(kind).search(name)
+
+
+def test_every_question_says_what_to_answer():
+    asked = [s for s in ui._load("fr")[0]["sentences"].values() if "ou annule" in s]
+    assert len(asked) > 20
+    for sentence in asked:
+        assert "Dis oui" in sentence or "Dis « oui, envoie »" in sentence
+
+
+def test_ultrons_own_examples_work():
+    for yes in ("oui", "oui, envoie", "oui, s’il te plaît, Ultron"):
+        assert ultron_brain._YES.match(languages.plain(yes)), yes
+    for no in ("annule", "non, annule ça, Ultron"):
+        assert ultron_brain._NO.match(no), no
