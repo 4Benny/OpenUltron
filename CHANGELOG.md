@@ -20,6 +20,9 @@ See the [phone web app guide](docs/user-guide/phone.md).
 pause, and answers as soon as it reads as finished instead of always waiting the full
 pause. The first words are spoken sooner.
 
+**Fixed:** with a cloud provider's key and no Ollama, the server stopped at start with
+"No inference engine available".
+
 **Fixed:** short questions ("what time is it?") were ignored with the local ears.
 
 **Fixed:** on phones with an older Android System WebView (before 116), every AI key failed
