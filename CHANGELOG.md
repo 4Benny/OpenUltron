@@ -25,6 +25,9 @@ pause. The first words are spoken sooner.
 
 **Fixed:** short questions ("what time is it?") were ignored with the local ears.
 
+**Fixed:** "forget ..." said nothing like that was saved when the AI model worded the fact
+a little differently, or ended it with a full stop.
+
 **Fixed:** on phones with an older Android System WebView (before 116), every AI key failed
 with "AbortSignal.any is not a function".
 

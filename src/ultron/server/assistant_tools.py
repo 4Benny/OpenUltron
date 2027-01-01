@@ -219,8 +219,10 @@ def _same_word(a: str, b: str) -> bool:
 
 
 def _mentions(text: str, words: str) -> bool:
-    """Whether *text* has *words* as whole words: "cat" is not in "medication"."""
-    text, words = text.casefold(), words.casefold()
+    """Whether *text* has *words* as whole words: "cat" is not in "medication".
+    The model often ends *words* with a full stop that *text* doesn't have."""
+    text = text.casefold()
+    words = words.casefold().rstrip(" .!?\u2026\u0964\u3002\uff01\uff1f") or words
     at = text.find(words)
     while at >= 0:
         end = at + len(words)
@@ -718,11 +720,14 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         if not any(c.isalnum() for c in words):  # "." is in most facts
             return "Say what to forget: words from the remembered fact."
         with _lock, db() as con:
-            gone = [
-                (i, fact)
-                for i, fact in con.execute("SELECT id, fact FROM memory ORDER BY id")
-                if _mentions(fact, words)
-            ]
+            rows = con.execute("SELECT id, fact FROM memory ORDER BY id").fetchall()
+            gone = [r for r in rows if _mentions(r[1], words)]
+            if not gone:  # "my locker number" means "My locker is number 12"
+                gone = [
+                    r for r in rows if all(_mentions(r[1], w) for w in words.split())
+                ]
+                if len(gone) > 1:  # not clear which one
+                    gone = []
             con.executemany("DELETE FROM memory WHERE id=?", [(i,) for i, _ in gone])
         if not gone:
             return "I had nothing like that saved."
