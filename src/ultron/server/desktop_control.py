@@ -531,6 +531,27 @@ def app_window(app: str) -> int | None:
 _BROWSERS = {"msedge", "chrome", "firefox", "brave", "opera", "vivaldi"}
 
 
+def program_titled(app: str) -> str:
+    """The program whose window carries this name ("Bloc-notes" -> "Notepad.exe"), or "".
+    Never a browser: its titles are the names of pages."""
+    want = app.lower().strip()
+    hwnd = _find_hwnd(want, want, min_rank=3) if want else None
+    if not hwnd:
+        return ""
+    title = ctypes.create_unicode_buffer(256)
+    _user32.GetWindowTextW(hwnd, title, 256)
+    pid = w.DWORD()
+    _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    try:
+        exe = psutil.Process(pid.value).name()
+        if exe.lower() == "applicationframehost.exe":  # every Store app's frame
+            app_pid = _store_app_pid(hwnd, title.value)
+            exe = psutil.Process(app_pid).name() if app_pid else ""
+    except psutil.Error:
+        return ""
+    return "" if exe.lower().removesuffix(".exe") in _BROWSERS else exe
+
+
 def switch_to_tab(site: str) -> bool:
     """Bring forward a browser tab already showing *site* ("github.com" -> a tab named
     "... GitHub"); False if none. ponytail: matches the tab title, not its URL."""
@@ -672,14 +693,15 @@ def _find_hwnd(want: str, alias: str, min_rank: int = 1) -> int | None:
         # tab "calculator - Search" is not Calculator), and its main window beats its
         # helpers (Calculator's process also owns a "PopupHost" window). The one in
         # front breaks ties. 4: the process and the title (or its Store app frame),
-        # 3: the exact title, 2: the process only, 1: only the title mentions it.
+        # 3: the exact title, or its end ("Sans titre – Bloc-notes"), 2: the process only,
+        # 1: only the title mentions it.
         title = buf.value.lower()
         exe_hit = exe == alias or bool(alias and alias in exe)
         rank = (
             4
             if exe_hit and (framed or want in title)
             else 3
-            if title == want
+            if re.search(rf"(^|[-–—] ){re.escape(want)}$", title)
             else 2
             if exe_hit
             else 1
